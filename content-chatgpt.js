@@ -5067,10 +5067,26 @@
     let previousSignature = '';
     let previousCount = -1;
 
+    const requireLoadedWindow = async () => {
+      try {
+        await waitForReverseWindowLoad(map.size, {
+          fastReconcile, fastFullCapture, archivedPositions, inspectedGaps
+        });
+      } catch (error) {
+        // Keep even the current unresolved viewport in the recovery draft.
+        // It is evidence to recheck, NOT an accepted complete archive.
+        await expandVisible();
+        if (settings.includeReasoning) await expandReasoningVisible();
+        collect(map, order, settings, boundary);
+        await saveRecoveryCheckpoint(map, order, boundary, { force: true });
+        throw error;
+      }
+    };
+
     for (let i = 0; Date.now() - startedAt < 4 * 60 * 60 * 1000; i++) {
       await waitIfPaused();
       await recoverVisibleLoadError('walk', map.size);
-      await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
+      await requireLoadedWindow();
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const visibleIds = collect(map, order, settings, boundary);
@@ -5101,7 +5117,7 @@
       });
       const afterStep = sampleCaptureScroller();
       const verifiedForwardStep = measuredAdjacentScroll(before, afterStep, step);
-      await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
+      await requireLoadedWindow();
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const nextIds = collect(map, order, settings, boundary, { verifiedForwardStep });
