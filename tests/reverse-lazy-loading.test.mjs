@@ -49,7 +49,8 @@ test('reverse full verification waits for loading, uses granular upward scroll a
   const reverseEnd = source.indexOf('  async function reachTop(', reverseStart);
   const wait = source.slice(reverseStart, reverseEnd);
   assert.match(wait, /recoverVisibleLoadError\('reverse'/);
-  assert.match(wait, /longestUserRun < 3/);
+  assert.match(wait, /quietMs = longestUserRun >= 3 \? 4000 : 800/);
+  assert.doesNotMatch(wait, /longestUserRun < 3/);
   assert.match(wait, /throw new Error/);
   const full = source.slice(source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\n        const firstMessages"));
   assert.match(full, /granularCapture: true/);
@@ -86,4 +87,27 @@ test('saved reconcile navigates upward without capture and scrolls downward with
   assert.match(source, /if \(hydrateVisibleImages\) await hydrateSequentialImages\(/);
   const verifyStart = source.indexOf("if (mode === 'full' || mode === 'reconcile') {");
   assert.ok(verifyStart >= 0);
+});
+
+test('reverse traversal cannot certify an immobile virtual viewport as the real top', () => {
+  const reverseStart = source.indexOf('  async function reachTop(');
+  const reverseEnd = source.indexOf('  function sharedConversationStartVisible()', reverseStart);
+  assert.ok(reverseStart > 0 && reverseEnd > reverseStart);
+  const code = source.slice(reverseStart, reverseEnd);
+  assert.match(code, /requiredTopId = ''/);
+  assert.match(code, /granularCapture && requiredTopId && map\.has\(requiredTopId\)/);
+  assert.match(code, /confirmedIdle >= 2/);
+  assert.match(code, /обратный добор остановился раньше первой сохранённой реплики/i);
+  const full = source.slice(source.indexOf("if (mode === 'full' || mode === 'reconcile') {"));
+  assert.match(full, /requiredTopId: reverseTargetId/);
+  assert.match(full, /reverseTopConfirmed: true|granularCapture: true/);
+});
+
+test('three or more consecutive user messages trigger a longer wait, not permanent blockage', () => {
+  const start = source.indexOf('  async function waitForReverseWindowLoad(');
+  const end = source.indexOf('  async function reachTop(', start);
+  const code = source.slice(start, end);
+  assert.match(code, /longestUserRun >= 3 \? 4000 : 800/);
+  assert.match(code, /Date\.now\(\) - stableAt >= quietMs/);
+  assert.doesNotMatch(code, /longestUserRun < 3/);
 });
