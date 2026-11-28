@@ -49,7 +49,8 @@ test('reverse full verification waits for loading, uses granular upward scroll a
   const reverseEnd = source.indexOf('  async function reachTop(', reverseStart);
   const wait = source.slice(reverseStart, reverseEnd);
   assert.match(wait, /recoverVisibleLoadError\('reverse'/);
-  assert.match(wait, /quietMs = longestUserRun >= 3 \? 30000 : 1800/);
+  assert.match(wait, /fastReconcile/);
+  assert.match(wait, /longestUserRun >= 3 \? 30000 : 12000/);
   assert.doesNotMatch(wait, /longestUserRun < 3/);
   assert.match(wait, /throw new Error/);
   const full = source.slice(source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\n        const firstMessages"));
@@ -107,7 +108,7 @@ test('three or more consecutive user messages trigger a longer wait, not permane
   const start = source.indexOf('  async function waitForReverseWindowLoad(');
   const end = source.indexOf('  async function reachTop(', start);
   const code = source.slice(start, end);
-  assert.match(code, /longestUserRun >= 3 \? 30000 : 1800/);
+  assert.match(code, /longestUserRun >= 3 \? 30000 : 12000/);
   assert.match(code, /Date\.now\(\) - stableAt >= quietMs/);
   assert.doesNotMatch(code, /longestUserRun < 3/);
 });
@@ -142,6 +143,34 @@ test('slow-loading assistant windows wait during both forward steps', () => {
   const last=source.indexOf('  async function walkDown(',first);
   const block=source.slice(first,last);
   assert.ok(first>=0 && last>first);
-  assert.equal(block.split('await waitForReverseWindowLoad(map.size)').length-1,2);
+  assert.equal(block.split('await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps })').length-1,2);
   assert.match(source,/Date\.now\(\) - startedAt < 120000/);
+});
+
+test('local reconciliation passes archive reference and gap witnesses to both directions', () => {
+  assert.match(source, /const reconcileArchivePositions = new Map\(\)/);
+  assert.match(source, /fastReconcile: mode === 'reconcile'/);
+  assert.match(source, /archivedPositions: reconcileArchivePositions/);
+  assert.match(source, /inspectedGaps: reconciledGapWitnesses/);
+});
+
+test('reconciliation skips long waits on known complete windows', async () => {
+  const start = source.indexOf('  async function waitForReverseWindowLoad(');
+  const end = source.indexOf('  async function reachTop(', start);
+  let elapsed = 0;
+  const turns = [
+    {id:'a',role:'user'}, {id:'b',role:'assistant'},
+    {id:'c',role:'user'}, {id:'d',role:'assistant'}
+  ];
+  const wait = runInNewContext(source.slice(start,end)+'\n waitForReverseWindowLoad',{
+    Date:{now:()=>elapsed},waitIfPaused:async()=>{},visibleRetryButton:()=>null,
+    recoverVisibleLoadError:async()=>{},expandVisible:async()=>{},orderedTurns:()=>turns,
+    turnIntersectsCaptureViewport:()=>true,turnStableKey:t=>t.id,
+    turnTextSignature:t=>t.id,roleOf:t=>t.role,
+    sleep:async ms=>{elapsed+=ms},progress:async()=>{},state:{verificationPassActive:false}
+  });
+  await wait(4,{fastReconcile:true,
+    archivedPositions:new Map([['a',0],['b',1],['c',2],['d',3]]),
+    inspectedGaps:new Set()});
+  assert.ok(elapsed <= 500, 'known complete window should not wait for slow hydration');
 });
