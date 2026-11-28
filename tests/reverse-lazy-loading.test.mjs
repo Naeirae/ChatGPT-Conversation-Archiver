@@ -118,7 +118,7 @@ test('reverse loader with consecutive user turns eventually releases the scroll'
   let elapsed = 0;
   const mockTurns = Array.from({ length: 4 }, (_, i) => ({ id: String(i), role: 'user' }));
   const wait = runInNewContext(source.slice(start, end) +
-    '\\n waitForReverseWindowLoad', {
+    '\n waitForReverseWindowLoad', {
     Date: { now: () => elapsed },
     waitIfPaused: async () => {},
     visibleRetryButton: () => null,
