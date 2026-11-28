@@ -84,7 +84,7 @@ test('saved repair carries original snapshot boundary into background collector'
 test('saved reconcile navigates upward without capture and scrolls downward without image hydration', () => {
   assert.match(source, /if \(mode === 'full' \|\| mode === 'reconcile'\) \{\s*\/\/ Restore the 0\.3\.87 fast path/);
   assert.match(source, /const walkResult = \(mode === 'full' \|\| mode === 'reconcile'\)/);
-  assert.match(source, /hydrateVisibleImages: mode === 'full'/);
+  assert.match(source, /hydrateVisibleImages: false/);
   assert.match(source, /if \(hydrateVisibleImages\) await hydrateSequentialImages\(/);
   const verifyStart = source.indexOf("if (mode === 'full' || mode === 'reconcile') {");
   assert.ok(verifyStart >= 0);
@@ -143,7 +143,7 @@ test('slow-loading assistant windows wait during both forward steps', () => {
   const last=source.indexOf('  async function walkDown(',first);
   const block=source.slice(first,last);
   assert.ok(first>=0 && last>first);
-  assert.equal(block.split('await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps })').length-1,2);
+  assert.equal(block.split('await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps })').length-1,2);
   assert.match(source,/Date\.now\(\) - startedAt < 120000/);
 });
 
@@ -188,9 +188,9 @@ test('startup UI distinguishes hydration from the physical top traversal', () =>
 
 test('local reconcile starts without discarded full-DOM collection and uses faster scroll increments', () => {
   assert.match(source, /!\['fragment', 'full', 'reconcile'\]\.includes\(mode\)/);
-  assert.match(source, /wheelDelta: fastReconcile \? 440 : 120/);
-  assert.match(source, /wheelDelta: fastReconcile \? 440 : 220/);
-  assert.match(source, /settleTimeout: fastReconcile \? 1100 : 5000/);
+  assert.match(source, /wheelDelta: fastReconcile \? 440 : fastFullCapture \? 280 : 120/);
+  assert.match(source, /wheelDelta: fastReconcile \? 440 : fastFullCapture \? 280 : 220/);
+  assert.match(source, /settleTimeout: fastReconcile \? 1100 : fastFullCapture \? 1600 : 5000/);
 });
 
 test('shared chat banner never certifies first message without upward traversal', () => {
@@ -208,4 +208,44 @@ test('shared chat banner never certifies first message without upward traversal'
 test('one-turn virtualized window cannot replace longer saved archive during reconcile', () => {
   assert.match(source, /mode === 'reconcile' && reconcileSavedCount > 1/);
   assert.match(source, /order\.length < reconcileSavedCount/);
+});
+
+test('full capture speeds ordinary text windows but waits longer on suspected missing replies', async () => {
+  const start = source.indexOf('  async function waitForReverseWindowLoad(');
+  const end = source.indexOf('  async function reachTop(', start);
+  const code = source.slice(start,end);
+  const execute = async (turns, witness = new Set()) => {
+    let elapsed = 0;
+    const wait = runInNewContext(code + '\n waitForReverseWindowLoad', {
+      Date:{now:()=>elapsed},waitIfPaused:async()=>{},visibleRetryButton:()=>null,
+      recoverVisibleLoadError:async()=>{},expandVisible:async()=>{},
+      orderedTurns:()=>turns,turnIntersectsCaptureViewport:()=>true,
+      turnStableKey:turn=>turn.id,turnTextSignature:turn=>turn.id,
+      roleOf:turn=>turn.role,sleep:async ms=>{elapsed+=ms},
+      progress:async()=>{},state:{verificationPassActive:false}
+    });
+    await wait(4,{fastFullCapture:true,inspectedGaps:witness});
+    return {elapsed,witness};
+  };
+  const normal = await execute([
+    {id:'u1',role:'user'}, {id:'a1',role:'assistant'}
+  ]);
+  assert.ok(normal.elapsed < 1200);
+  const witnesses = new Set();
+  const suspicious = [
+    {id:'u1',role:'user'}, {id:'u2',role:'user'},
+    {id:'a3',role:'assistant'}
+  ];
+  const first = await execute(suspicious,witnesses);
+  const second = await execute(suspicious,witnesses);
+  assert.ok(first.elapsed >= 12000);
+  assert.ok(second.elapsed < 1200);
+});
+
+test('full capture defers image binaries until after text verification', () => {
+  assert.match(source, /hydrateVisibleImages: false,\s*fastReconcile: mode === 'reconcile'/);
+  assert.match(source, /fastFullCapture: mode === 'full'/);
+  assert.match(source, /const binaryTargetMessages = \(mode === 'full' \|\| mode === 'fragment'\)/);
+  assert.match(source, /await hydrateMessageImages\(binaryTargetMessages/);
+  assert.match(source, /const fullLoadingWitnesses = new Set\(\)/);
 });
