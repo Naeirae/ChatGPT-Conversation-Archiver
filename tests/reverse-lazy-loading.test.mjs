@@ -174,3 +174,14 @@ test('reconciliation skips long waits on known complete windows', async () => {
     inspectedGaps:new Set()});
   assert.ok(elapsed <= 500, 'known complete window should not wait for slow hydration');
 });
+
+test('startup UI distinguishes hydration from the physical top traversal', () => {
+  const popup = readFileSync(new URL('../popup.js', import.meta.url), 'utf8');
+  const worker = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
+  assert.match(popup, /job\?\.status === 'starting'/);
+  assert.match(popup, /Подготовка рабочей вкладки/);
+  assert.match(worker, /async function waitForChatDomReady\(tabId, timeout = 45000, onRetry = null, onProgress = null\)/);
+  assert.match(worker, /сообщений в DOM:/);
+  assert.match(worker, /const errorRegions = \[/);
+  assert.doesNotMatch(worker, /const bodyText = String\(document\.body\?\.innerText/);
+});
