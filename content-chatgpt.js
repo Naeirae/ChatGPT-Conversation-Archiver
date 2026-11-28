@@ -3587,7 +3587,8 @@
       // unrelated progress indicators elsewhere in the extension or sidebar.
       const loadingSelector = '[aria-busy="true"], [role="progressbar"], ' +
         '[data-state="loading"], [data-testid*="loading"]';
-      const activeLoad = [...document.querySelectorAll(loadingSelector)].some(node => {
+      const activeLoad = typeof document !== 'undefined' &&
+        [...document.querySelectorAll(loadingSelector)].some(node => {
         if (!node.closest('main, [data-turn-key], [data-testid^="conversation-turn-"]')) return false;
         const rect = node.getBoundingClientRect();
         return rect.width > 1 && rect.height > 1 &&
