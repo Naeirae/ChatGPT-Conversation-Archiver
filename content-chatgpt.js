@@ -3537,7 +3537,7 @@
     const startedAt = Date.now();
     let previous = '';
     let stableAt = Date.now();
-    while (Date.now() - startedAt < 15000) {
+    while (Date.now() - startedAt < 120000) {
       await waitIfPaused();
       if (visibleRetryButton()) {
         await recoverVisibleLoadError('reverse', count);
@@ -3561,13 +3561,20 @@
       // Consecutive user turns can be legitimate, and ChatGPT can mount
       // assistant turns late. Give those windows extra time, but never
       // block physical upward scrolling merely because of the roles.
-      const quietMs = longestUserRun >= 3 ? 4000 : 800;
+      const quietMs = longestUserRun >= 3 ? 30000 : 1800;
+      if (longestUserRun >= 3 && Date.now() - startedAt > 9000 &&
+          (Date.now() - startedAt) % 10000 < 250) {
+        await progress('Жду догрузки ответов ChatGPT · ' +
+          Math.round((Date.now() - startedAt) / 1000) + ' с', count,
+          { phase: state.verificationPassActive ? 'finalizing' : 'walk',
+            waitingForAssistant: true, force: true });
+      }
       if (ids.length && Date.now() - stableAt >= quietMs &&
           !visibleRetryButton()) return;
       await sleep(250);
     }
     throw new Error(
-      'Обратный добор: область переписки не стабилизировалась за 15 секунд. ' +
+      'Участок переписки не стабилизировался за две минуты. ' +
       'Черновик сохранён, не объявляю отсутствие ответов ChatGPT.'
     );
   }
@@ -5015,6 +5022,7 @@
     for (let i = 0; Date.now() - startedAt < 4 * 60 * 60 * 1000; i++) {
       await waitIfPaused();
       await recoverVisibleLoadError('walk', map.size);
+      await waitForReverseWindowLoad(map.size);
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const visibleIds = collect(map, order, settings, boundary);
@@ -5043,6 +5051,7 @@
       });
       const afterStep = sampleCaptureScroller();
       const verifiedForwardStep = measuredAdjacentScroll(before, afterStep, step);
+      await waitForReverseWindowLoad(map.size);
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const nextIds = collect(map, order, settings, boundary, { verifiedForwardStep });
