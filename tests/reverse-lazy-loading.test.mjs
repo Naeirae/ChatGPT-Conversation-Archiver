@@ -59,3 +59,15 @@ test('reverse full verification waits for loading, uses granular upward scroll a
   assert.doesNotMatch(full.slice(0, full.indexOf('const verifiedMessages =')),
     /await reachTopWithoutCapture\(firstMessages\.length/);
 });
+
+test('saved-archive reconcile uses the same reverse lazy-load verification as full capture', () => {
+  const blockStart = source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\\n        const firstMessages");
+  assert.ok(blockStart >= 0, 'reconcile must enter reverse verification');
+  const block = source.slice(blockStart, source.indexOf("      await progress(\\n        mode === 'compare'", blockStart));
+  assert.match(block, /waitForReverseWindowLoad|granularCapture: true/);
+  assert.match(block, /rebuildCaptureMap\\(map, order, verifiedMessages\\)/);
+  const finalCollect = source.slice(source.indexOf('      const finalTouchedIds ='), source.indexOf('      let capturedMessages ='));
+  assert.match(finalCollect, /mode === 'reconcile'/);
+  const legacy = source.slice(source.indexOf('      if (mode === \'images\' || mode === \'images-draft\') {\\n        const reconciliation'));
+  assert.ok(legacy, 'reconcile must not reintroduce weak navigational coverage');
+});
