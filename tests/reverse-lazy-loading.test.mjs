@@ -192,3 +192,20 @@ test('local reconcile starts without discarded full-DOM collection and uses fast
   assert.match(source, /wheelDelta: fastReconcile \? 440 : 220/);
   assert.match(source, /settleTimeout: fastReconcile \? 1100 : 5000/);
 });
+
+test('shared chat banner never certifies first message without upward traversal', () => {
+  const begin = source.indexOf('  function sharedConversationStartVisible()');
+  const end = source.indexOf('  function explicitConversationStartVisible()', begin);
+  assert.ok(begin >= 0 && end > begin);
+  assert.match(source.slice(begin, end), /return false/);
+  const top = source.slice(source.indexOf('  async function reachTopWithoutCapture('),
+    source.indexOf('  async function reachResumeAnchor('));
+  assert.match(top, /requiredTopId = ''/);
+  assert.match(top, /turnStableKey\(turn\) === requiredTopId/);
+  assert.match(top, /Сверка не дошла до первой реплики локального архива/);
+  assert.match(source, /requiredTopId: mode === 'reconcile' \? reconcileFirstSavedId : ''/);
+});
+test('one-turn virtualized window cannot replace longer saved archive during reconcile', () => {
+  assert.match(source, /mode === 'reconcile' && reconcileSavedCount > 1/);
+  assert.match(source, /order\.length < reconcileSavedCount/);
+});
