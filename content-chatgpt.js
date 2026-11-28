@@ -6138,7 +6138,7 @@
       // Final verification is independent of the first canonical walk.
       // The second pass enumerates messages and image references, but does not
       // download image binaries. Those are hydrated only after reconciliation.
-      if (mode === 'full') {
+      if (mode === 'full' || mode === 'reconcile') {
         const firstMessages = order.map(id => map.get(id)).filter(Boolean);
         const firstRefs = firstMessages.map(navigationRef);
         await progress(
@@ -6246,7 +6246,7 @@
       if (settings.includeReasoning) await expandReasoningVisible();
       // A verified full pass is immutable: do not add a newly mounted,
       // potentially older turn after both chronological walks were reconciled.
-      const finalTouchedIds = mode === 'full'
+      const finalTouchedIds = (mode === 'full' || mode === 'reconcile')
         ? []
         : collect(map, order, settings, boundary);
 
@@ -6301,7 +6301,7 @@
         );
       }
 
-      if (mode === 'images' || mode === 'images-draft' || mode === 'reconcile') {
+      if (mode === 'images' || mode === 'images-draft') {
         const reconciliation = reconcileNavigationCoverage(
           capturedMessages,
           navigationMessages,
