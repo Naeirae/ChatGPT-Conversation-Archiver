@@ -185,3 +185,10 @@ test('startup UI distinguishes hydration from the physical top traversal', () =>
   assert.match(worker, /const errorRegions = \[/);
   assert.doesNotMatch(worker, /const bodyText = String\(document\.body\?\.innerText/);
 });
+
+test('local reconcile starts without discarded full-DOM collection and uses faster scroll increments', () => {
+  assert.match(source, /!\['fragment', 'full', 'reconcile'\]\.includes\(mode\)/);
+  assert.match(source, /wheelDelta: fastReconcile \? 440 : 120/);
+  assert.match(source, /wheelDelta: fastReconcile \? 440 : 220/);
+  assert.match(source, /settleTimeout: fastReconcile \? 1100 : 5000/);
+});
