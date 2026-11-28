@@ -2178,8 +2178,9 @@ async function clickChatRetry(tabId) {
   }
 }
 
-async function waitForChatDomReady(tabId, timeout = 45000, onRetry = null) {
+async function waitForChatDomReady(tabId, timeout = 45000, onRetry = null, onProgress = null) {
   const started = Date.now();
+  let lastProgressAt = 0;
   let last = null;
   let retries = 0;
   let nextRetryAt = 0;
@@ -2187,6 +2188,10 @@ async function waitForChatDomReady(tabId, timeout = 45000, onRetry = null) {
   while (Date.now() - started < timeout) {
     last = await probeChatDom(tabId);
     if (last && (last.roleCount > 0 || last.shellCount > 0)) return { ...last, retries };
+    if (onProgress && Date.now() - lastProgressAt >= 3500) {
+      lastProgressAt = Date.now();
+      try { await onProgress(last, Date.now() - started, retries); } catch (_) {}
+    }
 
     if (
       last?.loadError &&
@@ -2470,11 +2475,31 @@ async function startCapture({
       // switching the main browser tabs cannot hide this collector.
       const opened = await createUnfocusedCaptureWindow(inspection.href);
       captureTab = opened.tab;
+      await setJob({
+        captureTabId: captureTab.id,
+        message: 'Рабочая копия создана; ожидаю загрузки ChatGPT…'
+      });
       captureTab = await waitForChatTabComplete(captureTab.id);
       // Focus emulation must precede ChatGPT DOM hydration; a hidden tab
       // may never render its virtualized turns until CDP emulates focus.
       await backgroundFocus.enable(captureTab.id, jobId, inspection.href);
-      domProbe = await waitForChatDomReady(captureTab.id, 45000);
+      await setJob({
+        message: 'Отладчик подключён; ожидаю появления сообщений в рабочей копии…'
+      });
+      domProbe = await waitForChatDomReady(captureTab.id, 45000, null,
+        async (probe, elapsedMs) => {
+          const live = await getJob();
+          if (live?.jobId !== jobId || live.status !== 'starting') return;
+          await setJob({
+            message: 'Подготовка рабочей копии: ' +
+              Math.round(elapsedMs / 1000) + ' с · сообщений в DOM: ' +
+              Number(probe?.roleCount || 0) + ' · оболочек: ' +
+              Number(probe?.shellCount || 0) +
+              ' · видимость: ' + String(probe?.visibility || 'unknown') +
+              (probe?.loadError ? ' · ошибка загрузки ChatGPT' : '')
+          });
+        });
+      await assertLaunchActive();
     }
     await assertLaunchActive();
 
