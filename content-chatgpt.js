@@ -5796,6 +5796,7 @@
     let unresolvedSuspectedRuns = 0;
     const sequentialImageSources = new Map();
     const fullLoadingWitnesses = new Set();
+    const fullReverseLoadingWitnesses = new Set();
     let matchedAnchorId = resumeAnchorId;
     let matchedAnchorSignature = resumeAnchorSignature;
 
@@ -6302,7 +6303,7 @@
               fastReconcile: mode === 'reconcile',
               fastFullCapture: mode === 'full',
               archivedPositions: reconcileArchivePositions,
-              inspectedGaps: mode === 'full' ? fullLoadingWitnesses : reconciledGapWitnesses
+              inspectedGaps: mode === 'full' ? fullReverseLoadingWitnesses : reconciledGapWitnesses
             });
         } finally {
           state.strictChronology = savedStrict;
