@@ -3536,7 +3536,8 @@
   // During a local archive reconciliation, unchanged windows are cheap:
   // wait for suspect gaps, not for every scroll increment.
   async function waitForReverseWindowLoad(count, {
-    fastReconcile = false, archivedPositions = null, inspectedGaps = null
+    fastReconcile = false, fastFullCapture = false,
+    archivedPositions = null, inspectedGaps = null
   } = {}) {
     const startedAt = Date.now();
     let previous = '';
@@ -3563,7 +3564,7 @@
         } else if (runStart >= 0) {
           const length = i - runStart;
           longestUserRun = Math.max(longestUserRun, length);
-          if (length >= (fastReconcile ? 2 : 3) && !potentialGap) {
+          if (length >= (fastReconcile || fastFullCapture ? 2 : 3) && !potentialGap) {
             potentialGap = 'users:' + ids.slice(runStart, i).join('|');
           }
           runStart = -1;
@@ -3585,14 +3586,16 @@
       const alreadyWaited = Boolean(suspectKey && inspectedGaps?.has(suspectKey));
       quietMs = fastReconcile
         ? (suspectKey && !alreadyWaited ? (longestUserRun >= 3 ? 30000 : 12000) : 450)
-        : (longestUserRun >= 3 ? 30000 : 1800);
+        : fastFullCapture
+          ? (suspectKey && !alreadyWaited ? (longestUserRun >= 3 ? 30000 : 12000) : 700)
+          : (longestUserRun >= 3 ? 30000 : 1800);
       if (signature !== previous) {
         previous = signature;
         stableAt = Date.now();
       }
       if (suspectKey && !alreadyWaited && Date.now() - startedAt >= 2000 &&
           (Date.now() - startedAt) % 5000 < 250) {
-        await progress('Сверка: жду догрузки подозрительного участка · ' +
+        await progress((fastReconcile ? 'Сверка' : 'Полный сбор') + ': жду догрузки подозрительного участка · ' +
           Math.round((Date.now() - startedAt) / 1000) + ' с', count,
           { phase: state.verificationPassActive ? 'finalizing' : 'walk',
             waitingForAssistant: true, force: true });
@@ -5048,7 +5051,7 @@
 
 
 
-  async function walkDownFullLegacy(map, order, settings, boundary, { hydrateVisibleImages = true, fastReconcile = false, archivedPositions = null, inspectedGaps = null } = {}) {
+  async function walkDownFullLegacy(map, order, settings, boundary, { hydrateVisibleImages = true, fastReconcile = false, fastFullCapture = false, archivedPositions = null, inspectedGaps = null } = {}) {
     // Restore the pre-0.3.97 traversal principle: collection must reach the
     // fixed end; seams are audited in the independent final comparison, not
     // used to send the main collector endlessly backward.
@@ -5062,7 +5065,7 @@
     for (let i = 0; Date.now() - startedAt < 4 * 60 * 60 * 1000; i++) {
       await waitIfPaused();
       await recoverVisibleLoadError('walk', map.size);
-      await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
+      await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const visibleIds = collect(map, order, settings, boundary);
@@ -5087,13 +5090,13 @@
       await saveRecoveryCheckpoint(map, order, boundary);
       const before = sampleCaptureScroller();
       const step = await physicalScroll('down', 1, {
-        wheelDelta: fastReconcile ? 440 : 120,
-        settleTimeout: fastReconcile ? 1100 : 5000,
-        quietWindow: fastReconcile ? 180 : 850
+        wheelDelta: fastReconcile ? 440 : fastFullCapture ? 280 : 120,
+        settleTimeout: fastReconcile ? 1100 : fastFullCapture ? 1600 : 5000,
+        quietWindow: fastReconcile ? 180 : fastFullCapture ? 300 : 850
       });
       const afterStep = sampleCaptureScroller();
       const verifiedForwardStep = measuredAdjacentScroll(before, afterStep, step);
-      await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
+      await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const nextIds = collect(map, order, settings, boundary, { verifiedForwardStep });
@@ -5792,6 +5795,7 @@
     let secondPassCount = 0;
     let unresolvedSuspectedRuns = 0;
     const sequentialImageSources = new Map();
+    const fullLoadingWitnesses = new Set();
     let matchedAnchorId = resumeAnchorId;
     let matchedAnchorSignature = resumeAnchorSignature;
 
@@ -6203,10 +6207,13 @@
       const queueFragmentResume = resumedQueueMode === 'fragment';
       const walkResult = (mode === 'full' || mode === 'reconcile')
         ? await walkDownFullLegacy(map, order, settings, boundary, {
-            hydrateVisibleImages: mode === 'full',
+            // Images are hydrated after both text passes; avoid blocking
+            // every wheel step on slow/403 image requests.
+            hydrateVisibleImages: false,
             fastReconcile: mode === 'reconcile',
+            fastFullCapture: mode === 'full',
             archivedPositions: reconcileArchivePositions,
-            inspectedGaps: reconciledGapWitnesses
+            inspectedGaps: mode === 'full' ? fullLoadingWitnesses : reconciledGapWitnesses
           })
         : await walkDown(map, order, settings, boundary, {
             bursts: 1,
@@ -6294,7 +6301,7 @@
               granularCapture: true, requiredTopId: reverseTargetId,
               fastReconcile: mode === 'reconcile',
               archivedPositions: reconcileArchivePositions,
-              inspectedGaps: reconciledGapWitnesses
+              inspectedGaps: mode === 'full' ? fullLoadingWitnesses : reconciledGapWitnesses
             });
         } finally {
           state.strictChronology = savedStrict;
