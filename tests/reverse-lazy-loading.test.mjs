@@ -50,7 +50,8 @@ test('reverse full verification waits for loading, uses granular upward scroll a
   const wait = source.slice(reverseStart, reverseEnd);
   assert.match(wait, /recoverVisibleLoadError\('reverse'/);
   assert.match(wait, /fastReconcile/);
-  assert.match(wait, /longestUserRun >= 3 \? 30000 : 12000/);
+  assert.match(wait, /if \(potentialGap\)/);
+  assert.match(wait, /await sleep\(250\);\s*continue;/);
   assert.doesNotMatch(wait, /longestUserRun < 3/);
   assert.match(wait, /throw new Error/);
   const full = source.slice(source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\n        const firstMessages"));
@@ -104,16 +105,16 @@ test('reverse traversal cannot certify an immobile virtual viewport as the real 
   assert.match(full, /reverseTopConfirmed: true|granularCapture: true/);
 });
 
-test('three or more consecutive user messages trigger a longer wait, not permanent blockage', () => {
+test('unresolved user-only runs block moving to the next window', () => {
   const start = source.indexOf('  async function waitForReverseWindowLoad(');
   const end = source.indexOf('  async function reachTop(', start);
   const code = source.slice(start, end);
-  assert.match(code, /longestUserRun >= 3 \? 30000 : 12000/);
+  assert.match(code, /potentialGap = 'users:' /);
   assert.match(code, /Date\.now\(\) - stableAt >= quietMs/);
   assert.doesNotMatch(code, /longestUserRun < 3/);
 });
 
-test('reverse loader with consecutive user turns eventually releases the scroll', async () => {
+test('unresolved consecutive user turns fail closed rather than releasing the scroll', async () => {
   const start = source.indexOf('  async function waitForReverseWindowLoad(');
   const end = source.indexOf('  async function reachTop(', start);
   let elapsed = 0;
@@ -134,8 +135,8 @@ test('reverse loader with consecutive user turns eventually releases the scroll'
     progress: async () => {},
     state: { verificationPassActive: true }
   });
-  await wait(4);
-  assert.equal(elapsed, 30000);
+  await assert.rejects(wait(4), /Догрузка ChatGPT не подтвердилась/);
+  assert.equal(elapsed, 120000);
 });
 
 test('slow-loading assistant windows wait during both forward steps', () => {
@@ -144,7 +145,7 @@ test('slow-loading assistant windows wait during both forward steps', () => {
   const block=source.slice(first,last);
   assert.ok(first>=0 && last>first);
   assert.equal(block.split('await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps })').length-1,2);
-  assert.match(source,/Date\.now\(\) - startedAt < 120000/);
+  assert.match(source,/Date\.now\(\) - startedAt < maxWaitMs/);
 });
 
 test('local reconciliation passes archive reference and gap witnesses to both directions', () => {
@@ -210,36 +211,41 @@ test('one-turn virtualized window cannot replace longer saved archive during rec
   assert.match(source, /order\.length < reconcileSavedCount/);
 });
 
-test('full capture speeds ordinary text windows but waits longer on suspected missing replies', async () => {
+test('full capture stops at unresolved gap and continues only after assistant appears', async () => {
   const start = source.indexOf('  async function waitForReverseWindowLoad(');
   const end = source.indexOf('  async function reachTop(', start);
-  const code = source.slice(start,end);
-  const execute = async (turns, witness = new Set()) => {
+  const code = source.slice(start, end);
+  const execute = async ({ resolveGap = false, witness = new Set() } = {}) => {
     let elapsed = 0;
+    let turns = [
+      {id:'u1',role:'user'}, {id:'u2',role:'user'},
+      {id:'a3',role:'assistant'}
+    ];
     const wait = runInNewContext(code + '\n waitForReverseWindowLoad', {
-      Date:{now:()=>elapsed},waitIfPaused:async()=>{},visibleRetryButton:()=>null,
-      recoverVisibleLoadError:async()=>{},expandVisible:async()=>{},
-      orderedTurns:()=>turns,turnIntersectsCaptureViewport:()=>true,
-      turnStableKey:turn=>turn.id,turnTextSignature:turn=>turn.id,
-      roleOf:turn=>turn.role,sleep:async ms=>{elapsed+=ms},
-      progress:async()=>{},state:{verificationPassActive:false}
+      Date: {now: () => elapsed}, waitIfPaused: async () => {},
+      visibleRetryButton: () => null, recoverVisibleLoadError: async () => {},
+      expandVisible: async () => {}, orderedTurns: () => turns,
+      turnIntersectsCaptureViewport: () => true,
+      turnStableKey: turn => turn.id, turnTextSignature: turn => turn.id,
+      roleOf: turn => turn.role,
+      sleep: async ms => {
+        elapsed += ms;
+        if (resolveGap && elapsed >= 3000) turns = [
+          {id:'u1',role:'user'}, {id:'a2',role:'assistant'},
+          {id:'u2',role:'user'}, {id:'a3',role:'assistant'}
+        ];
+      },
+      progress: async () => {}, state: {verificationPassActive: false}
     });
-    await wait(4,{fastFullCapture:true,inspectedGaps:witness});
-    return {elapsed,witness};
+    return {promise:wait(4,{fastFullCapture:true,inspectedGaps:witness}),
+      elapsed:()=>elapsed};
   };
-  const normal = await execute([
-    {id:'u1',role:'user'}, {id:'a1',role:'assistant'}
-  ]);
-  assert.ok(normal.elapsed < 1200);
-  const witnesses = new Set();
-  const suspicious = [
-    {id:'u1',role:'user'}, {id:'u2',role:'user'},
-    {id:'a3',role:'assistant'}
-  ];
-  const first = await execute(suspicious,witnesses);
-  const second = await execute(suspicious,witnesses);
-  assert.ok(first.elapsed >= 12000);
-  assert.ok(second.elapsed < 1200);
+  const unresolved = await execute({witness:new Set(['users:u1|u2'])});
+  await assert.rejects(unresolved.promise,/Догрузка ChatGPT не подтвердилась/);
+  assert.equal(unresolved.elapsed(),120000);
+  const loaded = await execute({resolveGap:true});
+  await loaded.promise;
+  assert.ok(loaded.elapsed() >= 3000 && loaded.elapsed() < 120000);
 });
 
 test('full capture defers image binaries until after text verification', () => {
