@@ -4164,8 +4164,12 @@ async function handleCaptureComplete(message) {
     const imageReady = Number(archive.imageBinaryReady || 0);
     const imageFailed = Number(archive.imageBinaryFailed || 0);
     const finalMessage =
-      'Сверка локального архива завершена. Связанный Google Doc не изменён.' +
-      (repaired ? ' Восстановлено сообщений: ' + repaired + '.' : ' Сообщения совпадают.') +
+      'Локальный архив дополнен и сохранён.' +
+      (repaired ? ' Добрано сообщений: ' + repaired + '.' : ' Новых сообщений не найдено.') +
+      (Number(archive.reconcileSuspectedRuns || 0)
+        ? ' Требуют повторной проверки участки с пользовательскими репликами подряд: ' +
+          Number(archive.reconcileSuspectedRuns || 0) + '.'
+        : '') +
       (imageTotal
         ? ' Картинки: готово ' + imageReady + '/' + imageTotal +
           (recoveredImages ? ', восстановлено ' + recoveredImages : '') +
