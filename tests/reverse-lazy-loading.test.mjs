@@ -248,4 +248,6 @@ test('full capture defers image binaries until after text verification', () => {
   assert.match(source, /const binaryTargetMessages = \(mode === 'full' \|\| mode === 'fragment'\)/);
   assert.match(source, /await hydrateMessageImages\(binaryTargetMessages/);
   assert.match(source, /const fullLoadingWitnesses = new Set\(\)/);
+  assert.match(source, /const fullReverseLoadingWitnesses = new Set\(\)/);
+  assert.match(source, /inspectedGaps: mode === 'full' \? fullReverseLoadingWitnesses : reconciledGapWitnesses/);
 });
