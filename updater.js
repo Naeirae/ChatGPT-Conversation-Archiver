@@ -3,6 +3,8 @@ const BRANCH='main';
 const API_COMMITS='https://api.github.com/repos/'+REPO+'/commits/';
 const API_TREES='https://api.github.com/repos/'+REPO+'/git/trees/';
 const API_BLOBS='https://api.github.com/repos/'+REPO+'/git/blobs/';
+const RAW_BASE='https://raw.githubusercontent.com/'+REPO+'/';
+let activeSnapshotRef=BRANCH;
 const MANAGED_FILES=new Set([
   'manifest.json','service-worker.js','content-chatgpt-scroll.js','content-chatgpt.js',
   'popup.html','popup.css','popup.js',
@@ -44,10 +46,90 @@ async function chooseFolder(){if(typeof window.showDirectoryPicker!=='function')
 async function ensureRoot(requestPermission=false){if(!rootHandle){try{rootHandle=await loadHandle()}catch(_){}}if(!rootHandle)return null;if(!(await ensurePermission(rootHandle,requestPermission)))return null;await verifyInstallRoot(rootHandle);return rootHandle}
 async function refreshFolderState(){if(!rootHandle){$('folderState').textContent='Папка пока не выбрана.';$('diskVersion').textContent='—';return null}try{const permission=await ensurePermission(rootHandle,false);$('folderState').textContent=permission?'Выбрана: '+rootHandle.name:'Сохранена: '+rootHandle.name+' · нужно снова разрешить запись.';const manifest=permission?await verifyInstallRoot(rootHandle):null;$('diskVersion').textContent=manifest?.version||'нужно разрешение';if(manifest?.version){const loaded=chrome.runtime.getManifest().version||'—';if(String(loaded)!==String(manifest.version)){setStatus('В папке версия '+manifest.version+', но Chrome сейчас загрузил '+loaded+'. Перезагрузите расширение; если версия не изменится, Chrome использует другую папку.','error');log('Несовпадение: загружено '+loaded+', в выбранной папке '+manifest.version+'.')}}return manifest}catch(error){$('folderState').textContent='Сохранённая папка недоступна: '+(error.message||String(error));$('diskVersion').textContent='—';return null}}
 
-async function fetchJson(url){const response=await fetch(url,{cache:'no-store',headers:{Accept:'application/vnd.github+json'}});if(!response.ok)throw new Error('GitHub ответил '+response.status+'.');return response.json()}
-function decodeBase64Bytes(content=''){const binary=atob(String(content||'').replace(/\s/g,''));const bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes}
-async function fetchRepositorySnapshot(){const commit=await fetchJson(API_COMMITS+encodeURIComponent(BRANCH)+'?check='+Date.now());const commitSha=String(commit?.sha||'');const treeSha=String(commit?.commit?.tree?.sha||'');if(!commitSha||!treeSha)throw new Error('GitHub API не вернул commit/tree SHA ветки '+BRANCH+'.');const tree=await fetchJson(API_TREES+encodeURIComponent(treeSha)+'?recursive=1&check='+Date.now());if(tree.truncated)throw new Error('GitHub вернул неполное дерево репозитория.');const files=(tree.tree||[]).filter(item=>item.type==='blob'&&item.path&&isManagedPath(item.path));const manifestItem=files.find(item=>item.path==='manifest.json');if(!manifestItem)throw new Error('В snapshot GitHub нет manifest.json.');const manifestBytes=await fetchBlob(manifestItem);const manifest=JSON.parse(new TextDecoder().decode(manifestBytes));$('remoteVersion').textContent=manifest.version||'—';return{commitSha,treeSha,files,manifest}}
-async function fetchBlob(item){if(!item?.sha)throw new Error('У файла '+(item?.path||'—')+' нет Git blob SHA.');const payload=await fetchJson(API_BLOBS+encodeURIComponent(item.sha)+'?check='+Date.now());if(!payload?.content||payload.encoding!=='base64')throw new Error('GitHub API не вернул содержимое '+item.path+'.');const bytes=decodeBase64Bytes(payload.content);const actualSha=await gitBlobSha(bytes);if(actualSha!==item.sha)throw new Error('Контрольная сумма '+item.path+' не совпала с деревом GitHub.');return bytes}
+async function fetchJson(url){const response=await fetch(url,{cache:'no-store',headers:{Accept:'application/vnd.github+json'}});if(!response.ok)throw new Error('GitHub ответил '+response.status+' ('+new URL(url).host+').');return response.json()}
+function decodeBase64Bytes(content=''){const binary=atob(String(content||'').replace(/\\s/g,''));const bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes}
+function rawUrl(ref,path){return RAW_BASE+encodeURIComponent(ref)+'/'+String(path).split('/').map(encodeURIComponent).join('/')}
+async function fetchRawBytes(ref,path){
+  const response=await fetch(rawUrl(ref,path)+'?check='+Date.now(),{cache:'no-store'});
+  if(!response.ok)throw new Error('GitHub Raw ответил '+response.status+' при загрузке '+path+'.');
+  return new Uint8Array(await response.arrayBuffer());
+}
+async function fetchApiRepositorySnapshot(){
+  const commit=await fetchJson(API_COMMITS+encodeURIComponent(BRANCH)+'?check='+Date.now());
+  const commitSha=String(commit?.sha||'');
+  const treeSha=String(commit?.commit?.tree?.sha||'');
+  if(!commitSha||!treeSha)throw new Error('GitHub API не вернул commit/tree SHA ветки '+BRANCH+'.');
+  const tree=await fetchJson(API_TREES+encodeURIComponent(treeSha)+'?recursive=1&check='+Date.now());
+  if(tree.truncated)throw new Error('GitHub вернул неполное дерево репозитория.');
+  const files=(tree.tree||[]).filter(item=>item.type==='blob'&&item.path&&isManagedPath(item.path));
+  const manifestItem=files.find(item=>item.path==='manifest.json');
+  if(!manifestItem)throw new Error('В snapshot GitHub нет manifest.json.');
+  activeSnapshotRef=commitSha;
+  const manifestBytes=await fetchBlob(manifestItem);
+  const manifest=JSON.parse(new TextDecoder().decode(manifestBytes));
+  $('remoteVersion').textContent=manifest.version||'—';
+  return{commitSha,treeSha,files,manifest};
+}
+async function fetchRawRepositorySnapshot(){
+  // Static release inventory avoids GitHub REST API rate limits (HTTP 403).
+  // Acquire and hash every byte BEFORE changing installed extension files.
+  const indexBytes=await fetchRawBytes(BRANCH,'updater-index.json');
+  const index=JSON.parse(new TextDecoder().decode(indexBytes));
+  if(!Array.isArray(index.files)||!index.files.length||
+      !index.files.includes('manifest.json')||
+      index.files.some(path=>typeof path!=='string'||!isManagedPath(path))||
+      new Set(index.files).size!==index.files.length) {
+    throw new Error('Резервный список файлов обновления повреждён.');
+  }
+  const files=[];
+  for(let i=0;i<index.files.length;i++){
+    const path=index.files[i];
+    const bytes=await fetchRawBytes(BRANCH,path);
+    files.push({path,sha:await gitBlobSha(bytes),bytes});
+    if((i+1)%8===0||i===index.files.length-1){
+      setStatus('Резервный канал GitHub: скачиваю '+(i+1)+' / '+index.files.length);
+    }
+  }
+  const manifestBytes=files.find(item=>item.path==='manifest.json').bytes;
+  const manifest=JSON.parse(new TextDecoder().decode(manifestBytes));
+  const confirmed=await fetchRawBytes(BRANCH,'manifest.json');
+  if(manifest.version!==index.version||
+      await gitBlobSha(confirmed)!==await gitBlobSha(manifestBytes)) {
+    throw new Error('Версия GitHub изменилась во время скачивания. Повторите обновление.');
+  }
+  activeSnapshotRef=BRANCH;
+  $('remoteVersion').textContent=manifest.version||'—';
+  log('GitHub API недоступен: использован резервный канал raw.githubusercontent.com.');
+  return{commitSha:'raw-'+manifest.version,treeSha:'',files,manifest};
+}
+async function fetchRepositorySnapshot(){
+  try{return await fetchApiRepositorySnapshot()}
+  catch(error){
+    log('GitHub API: '+(error.message||String(error))+' · пробую резервный канал.');
+    try{return await fetchRawRepositorySnapshot()}
+    catch(rawError){
+      throw new Error('Оба канала GitHub недоступны: '+(error.message||String(error))+
+        '; резервный: '+(rawError.message||String(rawError)));
+    }
+  }
+}
+async function fetchBlob(item){
+  if(item?.bytes)return item.bytes;
+  if(!item?.sha)throw new Error('У файла '+(item?.path||'—')+' нет Git blob SHA.');
+  let bytes=null;
+  try{
+    const payload=await fetchJson(API_BLOBS+encodeURIComponent(item.sha)+'?check='+Date.now());
+    if(!payload?.content||payload.encoding!=='base64')throw new Error('GitHub API не вернул содержимое '+item.path+'.');
+    bytes=decodeBase64Bytes(payload.content);
+  }catch(error){
+    if(!item.path)throw error;
+    log('GitHub API blob '+item.path+': '+(error.message||String(error))+' · резервная загрузка.');
+    bytes=await fetchRawBytes(activeSnapshotRef,item.path);
+  }
+  const actualSha=await gitBlobSha(bytes);
+  if(actualSha!==item.sha)throw new Error('Контрольная сумма '+item.path+' не совпала с деревом GitHub.');
+  return bytes;
+}
 function concatBytes(a,b){const out=new Uint8Array(a.length+b.length);out.set(a,0);out.set(b,a.length);return out}
 async function gitBlobSha(bytes){const header=new TextEncoder().encode('blob '+bytes.byteLength+'\0');const digest=await crypto.subtle.digest('SHA-1',concatBytes(header,bytes));return[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('')}
 function backupStamp(){const d=new Date();const p=n=>String(n).padStart(2,'0');return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())}
