@@ -5840,7 +5840,7 @@
           order.length = 0;
         }
 
-        if (mode === 'full') {
+        if (mode === 'full' || mode === 'reconcile') {
           // Restore the 0.3.87 fast path: full capture must not parse/store the
           // conversation while travelling upward. The upward phase is navigation
           // only; the canonical archive is built once, chronologically, after
@@ -6015,7 +6015,7 @@
         matchedAnchorSignature = matched?.signature || resumeAnchorSignature;
       }
 
-      if (mode === 'full') {
+      if (mode === 'full' || mode === 'reconcile') {
         navigationHighWater = 0;
         navigationMessages = [];
         navigationSequence = [];
@@ -6089,7 +6089,7 @@
       const resumedQueueMode = state.queueCapture && mode === 'resume-draft'
         ? resumedDraft?.captureMode || '' : '';
       const queueFragmentResume = resumedQueueMode === 'fragment';
-      const walkResult = mode === 'full'
+      const walkResult = (mode === 'full' || mode === 'reconcile')
         ? await walkDownFullLegacy(map, order, settings, boundary)
         : await walkDown(map, order, settings, boundary, {
             bursts: 1,
