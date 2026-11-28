@@ -1304,6 +1304,7 @@ const tests = spawnSync(process.execPath, [
   'tests/capture-viewport.test.mjs',
   'tests/capture-traversal.test.mjs',
   'tests/deferred-chronology.test.mjs',
+  'tests/reverse-lazy-loading.test.mjs',
   'tests/actual-chatgpt-message-ids.test.mjs',
   'tests/capture-image-retry.test.mjs',
   'tests/capture-queue.test.mjs',

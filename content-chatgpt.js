@@ -2867,6 +2867,22 @@
     return merged;
   }
 
+  function suspectedUnloadedAssistantRuns(messages, minimum = 4) {
+    const runs = [];
+    let begin = -1;
+    for (let i = 0; i <= messages.length; i++) {
+      if (messages[i]?.role === 'user') {
+        if (begin < 0) begin = i;
+      } else if (begin >= 0) {
+        if (i - begin >= minimum) {
+          runs.push({ start: begin, end: i - 1, count: i - begin });
+        }
+        begin = -1;
+      }
+    }
+    return runs;
+  }
+
   function reconcileNavigationCoverage(capturedMessages, navigationMessages, navigationSequence) {
     const result = [...(capturedMessages || [])];
     const navMessages = [...(navigationMessages || [])];
@@ -3513,14 +3529,55 @@
     }
   }
 
-  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null) {
+  // During reverse collection do not skip a ChatGPT viewport that has not
+  // finished mounting its turns. Preserve the draft if a suspicious run of
+  // user turns remains unresolved; legitimate consecutive user turns are
+  // possible, so this is a fail-closed loading check, not invented replies.
+  async function waitForReverseWindowLoad(count) {
+    const startedAt = Date.now();
+    let previous = '';
+    let stableAt = Date.now();
+    while (Date.now() - startedAt < 15000) {
+      await waitIfPaused();
+      if (visibleRetryButton()) {
+        await recoverVisibleLoadError('reverse', count);
+        stableAt = Date.now();
+      }
+      await expandVisible();
+      const turns = orderedTurns().filter(turn => turnIntersectsCaptureViewport(turn));
+      const ids = turns.map(turn => turnStableKey(turn) || turnTextSignature(turn));
+      const signature = ids.join('|');
+      const roles = turns.map(roleOf);
+      let userRun = 0;
+      let longestUserRun = 0;
+      for (const role of roles) {
+        userRun = role === 'user' ? userRun + 1 : 0;
+        longestUserRun = Math.max(longestUserRun, userRun);
+      }
+      if (signature !== previous) {
+        previous = signature;
+        stableAt = Date.now();
+      }
+      if (ids.length && Date.now() - stableAt >= 800 &&
+          longestUserRun < 3 && !visibleRetryButton()) return;
+      await sleep(250);
+    }
+    throw new Error(
+      'Обратный добор: участок не удалось подтвердить после ожидания загрузки ответов ChatGPT. ' +
+      'Незавершённый проход сохранён; пропущенные ответы не выдумываются.'
+    );
+  }
+
+  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false } = {}) {
+    const reverseStartedAt = Date.now();
     let confirmedIdle = 0;
     const stability = scrollRuntime().createStabilityState();
 
-    for (let i = 0; i < 320; i++) {
+    for (let i = 0; i < (granularCapture ? 50000 : 320) &&
+         (!granularCapture || Date.now() - reverseStartedAt < 4 * 60 * 60 * 1000); i++) {
       await waitIfPaused();
 
-      if (state.manualTopConfirmed) {
+      if (state.manualTopConfirmed && !granularCapture) {
         await progress('Этап 1/3: начало подтверждено вручную. Начинаю сохранение сверху вниз…', map.size, {
           phase: 'walk',
           manualTopConfirmed: true,
@@ -3529,13 +3586,14 @@
         return;
       }
 
-      if (sharedConversationStartVisible()) return;
+      if (sharedConversationStartVisible() && !granularCapture) return;
 
       if (await recoverVisibleLoadError('top', map.size)) {
         confirmedIdle = 0;
         scrollRuntime().resetStabilityState(stability);
       }
 
+      if (granularCapture) await waitForReverseWindowLoad(map.size);
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
@@ -3559,12 +3617,13 @@
       // Do not infer the real conversation top from scrollTop of a virtualized
       // inner container. Keep physically probing upward and require several
       // unchanged message windows, as the pre-0.3.98 collector did.
-      await physicalScroll('up', confirmedIdle > 0 ? 12 : 9, {
-        settleTimeout: 4500,
-        quietWindow: 450
+      await physicalScroll('up', granularCapture ? 1 : (confirmedIdle > 0 ? 12 : 9), {
+        settleTimeout: granularCapture ? 1600 : 4500,
+        quietWindow: granularCapture ? 250 : 450,
+        ...(granularCapture ? { wheelDelta: 220 } : {})
       });
 
-      if (state.manualTopConfirmed) {
+      if (state.manualTopConfirmed && !granularCapture) {
         await progress('Этап 1/3: начало подтверждено вручную. Начинаю сохранение сверху вниз…', map.size, {
           phase: 'walk',
           manualTopConfirmed: true,
@@ -3573,8 +3632,9 @@
         return;
       }
 
-      if (sharedConversationStartVisible()) return;
+      if (sharedConversationStartVisible() && !granularCapture) return;
 
+      if (granularCapture) await waitForReverseWindowLoad(map.size);
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
@@ -3600,6 +3660,7 @@
         });
 
         await sleep(700);
+        if (granularCapture) await waitForReverseWindowLoad(map.size);
         await expandVisible();
         if (settings.includeReasoning) await expandReasoningVisible();
         collect(map, order, settings, checkpointBoundary);
@@ -6085,45 +6146,76 @@
           firstMessages.length,
           { phase: 'finalizing', force: true }
         );
-        await reachTopWithoutCapture(firstMessages.length, {
-          fullCapture: true, timeoutMs: 20 * 60 * 1000
-        });
+        // Reverse traversal collects the lazy-loading windows that the forward
+        // pass may have missed. Both endpoints must remain independently proved.
         const verifyMap = new Map();
         const verifyOrder = [];
-        let verifiedWalk;
+        const reverseWindows = [];
+        const savedStrict = state.strictChronology;
+        const savedManualTop = state.manualTopConfirmed;
         state.verificationPassActive = true;
+        state.strictChronology = false;
+        state.manualTopConfirmed = false;
         try {
-          verifiedWalk = await walkDownFullLegacy(
-            verifyMap, verifyOrder, settings, boundary
-          );
+          await reachTop(verifyMap, verifyOrder, settings, reverseWindows,
+            null, null, { granularCapture: true });
         } finally {
+          state.strictChronology = savedStrict;
+          state.manualTopConfirmed = savedManualTop;
           state.verificationPassActive = false;
         }
-        if (!verifiedWalk?.boundaryReached) {
-          throw new Error('Контрольный проход не подтвердил конец снимка.');
+        const reverseRefs = buildNavigationSequence(reverseWindows);
+        const verifyMessages = reverseRefs.map(ref =>
+          ref.strongId ? verifyMap.get(ref.strongId) : null
+        );
+        // Reverse windows are ordered using their observed overlap. Without
+        // immutable IDs, the reverse result cannot safely be merged.
+        if (!reverseRefs.length || verifyMessages.some(item => !item) ||
+            new Set(verifyMessages.map(messageStrongId)).size !== verifyMessages.length) {
+          throw new Error('Обратный добор не подтвердил однозначную последовательность сообщений. Черновик сохранён.');
         }
-        const verifyMessages = verifyOrder.map(id => verifyMap.get(id)).filter(Boolean);
-        const verification = reconcileNavigationCoverage(
-          firstMessages, verifyMessages, verifyMessages.map(navigationRef)
-        );
-        const reverse = reconcileNavigationCoverage(
-          verifyMessages, firstMessages, firstRefs
-        );
-        if (verification.unresolvedCount || reverse.unresolvedCount ||
-            verification.messages.length !== reverse.messages.length ||
-            verification.messages.some((message, index) =>
-              !sameNavigationRef(navigationRef(message),
-                navigationRef(reverse.messages[index])))) {
+        if (!sameNavigationRef(navigationRef(firstMessages[0]), navigationRef(verifyMessages[0])) ||
+            !sameNavigationRef(navigationRef(firstMessages[firstMessages.length - 1]),
+              navigationRef(verifyMessages[verifyMessages.length - 1]))) {
+          throw new Error('Обратный добор не подтвердил обе границы исходного снимка. Черновик сохранён.');
+        }
+        // Long user-only runs can be legitimate, but cannot certify a full
+        // archive when assistant turns are known to load late. Do not invent
+        // any replies or silently claim completeness after two matching scans.
+        const suspiciousRuns = suspectedUnloadedAssistantRuns(verifyMessages);
+        if (suspiciousRuns.length) {
           throw new Error(
-            'Контрольный проход обнаружил расхождение сообщений. ' +
-            'Основной сбор оставлен как незавершённый, без объявления полноты.'
+            'Обратный добор обнаружил ' + suspiciousRuns.length +
+            ' участок(ов) с четырьмя и более пользовательскими репликами подряд. ' +
+            'Ответы ChatGPT могли не загрузиться; архив оставлен незавершённым для проверки.'
           );
         }
+        const forwardIds = firstMessages.map(messageStrongId);
+        const reverseIds = verifyMessages.map(messageStrongId);
+        const known = new Set(forwardIds);
+        if (forwardIds.some(id => !id || !reverseIds.includes(id))) {
+          throw new Error('Обратный добор не нашёл часть сообщений основного прохода. Черновик сохранён.');
+        }
+        const sharedReverse = reverseIds.filter(id => known.has(id));
+        if (sharedReverse.some((id, index) => id !== forwardIds[index])) {
+          throw new Error('Обратный добор обнаружил противоречие порядка сообщений. Черновик сохранён.');
+        }
+        await progress(
+          'Обратный проход снизу вверх: дополнительно найдено ' +
+            (verifyMessages.length - firstMessages.length) + ' сообщений',
+          verifyMessages.length, { phase: 'finalizing', force: true,
+            firstPassCount: firstMessages.length,
+            secondPassCount: verifyMessages.length,
+            reverseRecoveredCount: verifyMessages.length - firstMessages.length }
+        );
         // Reconcile image references captured in each viewport, retaining
         // existing ready binaries and the richer text, without losing order.
-        const verifiedMessages = verification.messages.map((message, index) =>
-          mergeRicherCapture(message, reverse.messages[index])
-        );
+        const verifiedMessages = verifyMessages.map(message => {
+          const previous = firstMessages.find(item =>
+            sameNavigationRef(navigationRef(item), navigationRef(message))
+          );
+          return previous ? mergeRicherCapture(message, previous) : message;
+        });
         rebuildCaptureMap(map, order, verifiedMessages);
         await progress(
           'Контрольный проход завершён: ' + verifiedMessages.length +
@@ -6132,7 +6224,9 @@
           { phase: 'finalizing', force: true,
             firstPassCount: firstMessages.length,
             secondPassCount: verifyMessages.length,
-            passCountMatch: true, comparisonComplete: true }
+            passCountMatch: firstMessages.length === verifyMessages.length,
+            reverseRecoveredCount: verifyMessages.length - firstMessages.length,
+            comparisonComplete: true }
         );
       }
 
