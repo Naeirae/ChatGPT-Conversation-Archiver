@@ -3672,9 +3672,9 @@
       // inner container. Keep physically probing upward and require several
       // unchanged message windows, as the pre-0.3.98 collector did.
       await physicalScroll('up', granularCapture ? 1 : (confirmedIdle > 0 ? 12 : 9), {
-        settleTimeout: granularCapture ? 1600 : 4500,
-        quietWindow: granularCapture ? 250 : 450,
-        ...(granularCapture ? { wheelDelta: 220 } : {})
+        settleTimeout: granularCapture ? (fastReconcile ? 850 : 1600) : 4500,
+        quietWindow: granularCapture ? (fastReconcile ? 180 : 250) : 450,
+        ...(granularCapture ? { wheelDelta: fastReconcile ? 440 : 220 } : {})
       });
 
       if (state.manualTopConfirmed && !granularCapture) {
@@ -5078,7 +5078,9 @@
       await saveRecoveryCheckpoint(map, order, boundary);
       const before = sampleCaptureScroller();
       const step = await physicalScroll('down', 1, {
-        wheelDelta: 120, settleTimeout: 5000, quietWindow: 850
+        wheelDelta: fastReconcile ? 440 : 120,
+        settleTimeout: fastReconcile ? 1100 : 5000,
+        quietWindow: fastReconcile ? 180 : 850
       });
       const afterStep = sampleCaptureScroller();
       const verifiedForwardStep = measuredAdjacentScroll(before, afterStep, step);
@@ -5876,7 +5878,12 @@
       // On long DOM windows it performed expensive HTML cloning and neighbour
       // signature scans synchronously, freezing the preflight at 0 messages.
       // The marked range must verify its starting anchor BEFORE capturing text.
-      if (mode !== 'fragment') collect(map, order, settings, boundary);
+      // A full/reconcile pass clears this map before its first traversal.
+      // Parsing a long, media-heavy DOM here can block startup for seconds
+      // without preserving a single message.
+      if (!['fragment', 'full', 'reconcile'].includes(mode)) {
+        collect(map, order, settings, boundary);
+      }
 
       if (mode === 'full' || mode === 'images' || mode === 'images-draft' || mode === 'reconcile' || mode === 'fragment') {
         const navigationWindows = [];
