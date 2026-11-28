@@ -36,6 +36,29 @@ function Get-StateSha($State, [string]$RelativePath) {
   return [string]$property.Value
 }
 
+function Get-GitBlobShaBytes([byte[]]$Bytes) {
+  $header = [Text.Encoding]::ASCII.GetBytes(('blob ' + $Bytes.Length + [char]0))
+  $all = New-Object byte[] ($header.Length + $Bytes.Length)
+  [Buffer]::BlockCopy($header, 0, $all, 0, $header.Length)
+  [Buffer]::BlockCopy($Bytes, 0, $all, $header.Length, $Bytes.Length)
+  $sha1 = [Security.Cryptography.SHA1]::Create()
+  try {
+    return (($sha1.ComputeHash($all) | ForEach-Object { $_.ToString('x2') }) -join '')
+  } finally { $sha1.Dispose() }
+}
+
+function Get-RawFileBytes([string]$RelativePath, [string]$Ref = 'main') {
+  $encoded = (@($RelativePath -split '/' | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/')
+  $url = 'https://raw.githubusercontent.com/' + $script:repo + '/' + $Ref + '/' + $encoded
+  $temp = [IO.Path]::GetTempFileName()
+  try {
+    Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $temp -TimeoutSec $script:timeout
+    return ,([IO.File]::ReadAllBytes($temp))
+  } finally {
+    Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Download-RemoteBlob([string]$BlobSha, [string]$RelativePath, [string]$Target) {
   if (-not $BlobSha) {
     throw "Missing Git blob SHA for $RelativePath."
@@ -45,12 +68,20 @@ function Download-RemoteBlob([string]$BlobSha, [string]$RelativePath, [string]$T
   $temporary = "$Target.download"
 
   try {
-    $payload = Invoke-RestMethod -Uri $url -Headers $script:headers -Method Get -TimeoutSec $script:timeout
-    if (-not $payload.content -or [string]$payload.encoding -ne 'base64') {
-      throw "GitHub API returned no base64 content."
+    if ($script:rawCache -and $script:rawCache.ContainsKey($RelativePath)) {
+      $bytes = [byte[]]$script:rawCache[$RelativePath]
+    } else {
+      try {
+        $payload = Invoke-RestMethod -Uri $url -Headers $script:headers -Method Get -TimeoutSec $script:timeout
+        if (-not $payload.content -or [string]$payload.encoding -ne 'base64') {
+          throw "GitHub API returned no base64 content."
+        }
+        $bytes = [Convert]::FromBase64String(([string]$payload.content -replace '\\s', ''))
+      } catch {
+        Write-Log ("  GitHub API unavailable for $RelativePath; retrying via raw.githubusercontent.com.")
+        $bytes = [byte[]](Get-RawFileBytes $RelativePath $script:rawRef)
+      }
     }
-
-    $bytes = [Convert]::FromBase64String(([string]$payload.content -replace '\s', ''))
     [IO.File]::WriteAllBytes($temporary, $bytes)
 
     $header = [Text.Encoding]::ASCII.GetBytes(('blob ' + $bytes.Length + [char]0))
@@ -135,33 +166,8 @@ try {
   }
 
   Write-Log '[1/4] Checking GitHub...'
-  $commitUrl = $script:apiBase + '/commits/' + [Uri]::EscapeDataString($script:branch)
-  try {
-    $commit = Invoke-RestMethod -Uri $commitUrl -Headers $script:headers -Method Get -TimeoutSec $script:timeout
-  } catch {
-    throw "Could not reach GitHub commit endpoint $commitUrl. $($_.Exception.Message)"
-  }
-
-  $commitSha = [string]$commit.sha
-  $treeSha = [string]$commit.commit.tree.sha
-  if (-not $commitSha -or -not $treeSha) {
-    throw 'GitHub did not return commit/tree SHA.'
-  }
-
-  $treeUrl = $script:apiBase + '/git/trees/' + [Uri]::EscapeDataString($treeSha) + '?recursive=1'
-  Write-Log ('  Snapshot: ' + $commitSha)
-  Write-Log ('  Request: ' + $treeUrl)
-
-  try {
-    $tree = Invoke-RestMethod -Uri $treeUrl -Headers $script:headers -Method Get -TimeoutSec $script:timeout
-  } catch {
-    throw "Could not reach GitHub tree endpoint $treeUrl. $($_.Exception.Message)"
-  }
-
-  if ($tree.truncated) {
-    throw 'GitHub returned a truncated repository tree.'
-  }
-
+  $script:rawCache = @{}
+  $script:rawRef = $script:branch
   $managedFiles = @(
     'manifest.json','service-worker.js','content-chatgpt-scroll.js','content-chatgpt.js',
     'popup.html','popup.css','popup.js',
@@ -171,18 +177,60 @@ try {
     'offscreen.html','offscreen.js',
     'Update ChatGPT Archiver.vbs'
   )
-  $remoteFiles = @($tree.tree | Where-Object {
-    $_.type -eq 'blob' -and (
-      $managedFiles -contains [string]$_.path -or
-      [string]$_.path -like 'icons/*' -or
-      [string]$_.path -like 'lib/*'
-    )
-  })
-  $remoteManifestItem = $remoteFiles | Where-Object { $_.path -eq 'manifest.json' } | Select-Object -First 1
-  if (-not $remoteManifestItem) {
-    throw 'Remote manifest.json not found.'
+  $commitSha = ''
+  $remoteFiles = @()
+  try {
+    $commitUrl = $script:apiBase + '/commits/' + [Uri]::EscapeDataString($script:branch)
+    $commit = Invoke-RestMethod -Uri $commitUrl -Headers $script:headers -Method Get -TimeoutSec $script:timeout
+    $commitSha = [string]$commit.sha
+    $treeSha = [string]$commit.commit.tree.sha
+    if (-not $commitSha -or -not $treeSha) { throw 'Missing commit/tree SHA.' }
+    $script:rawRef = $commitSha
+    $treeUrl = $script:apiBase + '/git/trees/' + [Uri]::EscapeDataString($treeSha) + '?recursive=1'
+    $tree = Invoke-RestMethod -Uri $treeUrl -Headers $script:headers -Method Get -TimeoutSec $script:timeout
+    if ($tree.truncated) { throw 'GitHub returned a truncated tree.' }
+    $remoteFiles = @($tree.tree | Where-Object {
+      $_.type -eq 'blob' -and (
+        $managedFiles -contains [string]$_.path -or
+        [string]$_.path -like 'icons/*' -or
+        [string]$_.path -like 'lib/*'
+      )
+    })
+  } catch {
+    Write-Log ('  GitHub API: ' + $_.Exception.Message)
+    Write-Log '  Switching to raw.githubusercontent.com (no API key or rate limit).'
+    $indexBytes = [byte[]](Get-RawFileBytes 'updater-index.json' $script:branch)
+    $index = [Text.Encoding]::UTF8.GetString($indexBytes) | ConvertFrom-Json
+    if (-not $index.files -or @($index.files).Count -eq 0 -or
+        -not (@($index.files) -contains 'manifest.json')) {
+      throw 'Missing or invalid GitHub fallback release inventory.'
+    }
+    $remoteFiles = @()
+    foreach ($path in @($index.files)) {
+      $relative = [string]$path
+      if (-not ($managedFiles -contains $relative -or
+          $relative -in @('update.cmd','update.ps1') -or
+          $relative -like 'icons/*' -or $relative -like 'lib/*')) {
+        throw ('Invalid inventory path: ' + $relative)
+      }
+      $bytes = [byte[]](Get-RawFileBytes $relative $script:branch)
+      $script:rawCache[$relative] = $bytes
+      $remoteFiles += [pscustomobject]@{
+        path = $relative; sha = Get-GitBlobShaBytes $bytes; type = 'blob'
+      }
+    }
+    $manifestBytes = [byte[]]$script:rawCache['manifest.json']
+    $manifestFromRaw = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
+    $manifestAgain = [byte[]](Get-RawFileBytes 'manifest.json' $script:branch)
+    if ([string]$manifestFromRaw.version -ne [string]$index.version -or
+        (Get-GitBlobShaBytes $manifestAgain) -ne (Get-GitBlobShaBytes $manifestBytes)) {
+      throw 'GitHub release changed during fallback download. Retry.'
+    }
+    $commitSha = 'raw-' + [string]$index.version
+    $script:rawRef = $script:branch
   }
-
+  $remoteManifestItem = $remoteFiles | Where-Object { $_.path -eq 'manifest.json' } | Select-Object -First 1
+  if (-not $remoteManifestItem) { throw 'Remote manifest.json not found.' }
   $remoteManifestPath = Join-Path $env:TEMP 'ChatGPT-Conversation-Archiver-manifest.json'
   try {
     Download-RemoteBlob ([string]$remoteManifestItem.sha) 'manifest.json' $remoteManifestPath
