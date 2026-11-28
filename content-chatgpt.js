@@ -3533,10 +3533,16 @@
   // finished mounting its turns. Preserve the draft if a suspicious run of
   // user turns remains unresolved; legitimate consecutive user turns are
   // possible, so this is a fail-closed loading check, not invented replies.
-  async function waitForReverseWindowLoad(count) {
+  // During a local archive reconciliation, unchanged windows are cheap:
+  // wait for suspect gaps, not for every scroll increment.
+  async function waitForReverseWindowLoad(count, {
+    fastReconcile = false, archivedPositions = null, inspectedGaps = null
+  } = {}) {
     const startedAt = Date.now();
     let previous = '';
     let stableAt = Date.now();
+    let suspectKey = '';
+    let quietMs = fastReconcile ? 450 : 1800;
     while (Date.now() - startedAt < 120000) {
       await waitIfPaused();
       if (visibleRetryButton()) {
@@ -3548,29 +3554,54 @@
       const ids = turns.map(turn => turnStableKey(turn) || turnTextSignature(turn));
       const signature = ids.join('|');
       const roles = turns.map(roleOf);
-      let userRun = 0;
+      let runStart = -1;
       let longestUserRun = 0;
-      for (const role of roles) {
-        userRun = role === 'user' ? userRun + 1 : 0;
-        longestUserRun = Math.max(longestUserRun, userRun);
+      let potentialGap = '';
+      for (let i = 0; i <= roles.length; i++) {
+        if (roles[i] === 'user') {
+          if (runStart < 0) runStart = i;
+        } else if (runStart >= 0) {
+          const length = i - runStart;
+          longestUserRun = Math.max(longestUserRun, length);
+          if (length >= (fastReconcile ? 2 : 3) && !potentialGap) {
+            potentialGap = 'users:' + ids.slice(runStart, i).join('|');
+          }
+          runStart = -1;
+        }
       }
+      // If the source DOM jumps over a message already in the saved archive,
+      // wait for it to mount instead of scrolling away from the gap.
+      if (!potentialGap && fastReconcile && archivedPositions?.size) {
+        for (let i = 1; i < ids.length; i++) {
+          const left = archivedPositions.get(ids[i - 1]);
+          const right = archivedPositions.get(ids[i]);
+          if (left != null && right != null && right - left > 1) {
+            potentialGap = 'archive:' + ids[i - 1] + '|' + ids[i];
+            break;
+          }
+        }
+      }
+      suspectKey = potentialGap;
+      const alreadyWaited = Boolean(suspectKey && inspectedGaps?.has(suspectKey));
+      quietMs = fastReconcile
+        ? (suspectKey && !alreadyWaited ? (longestUserRun >= 3 ? 30000 : 12000) : 450)
+        : (longestUserRun >= 3 ? 30000 : 1800);
       if (signature !== previous) {
         previous = signature;
         stableAt = Date.now();
       }
-      // Consecutive user turns can be legitimate, and ChatGPT can mount
-      // assistant turns late. Give those windows extra time, but never
-      // block physical upward scrolling merely because of the roles.
-      const quietMs = longestUserRun >= 3 ? 30000 : 1800;
-      if (longestUserRun >= 3 && Date.now() - startedAt > 9000 &&
-          (Date.now() - startedAt) % 10000 < 250) {
-        await progress('Жду догрузки ответов ChatGPT · ' +
+      if (suspectKey && !alreadyWaited && Date.now() - startedAt >= 2000 &&
+          (Date.now() - startedAt) % 5000 < 250) {
+        await progress('Сверка: жду догрузки подозрительного участка · ' +
           Math.round((Date.now() - startedAt) / 1000) + ' с', count,
           { phase: state.verificationPassActive ? 'finalizing' : 'walk',
             waitingForAssistant: true, force: true });
       }
       if (ids.length && Date.now() - stableAt >= quietMs &&
-          !visibleRetryButton()) return;
+          !visibleRetryButton()) {
+        if (suspectKey && inspectedGaps) inspectedGaps.add(suspectKey);
+        return;
+      }
       await sleep(250);
     }
     throw new Error(
@@ -3579,7 +3610,7 @@
     );
   }
 
-  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '' } = {}) {
+  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '', fastReconcile = false, archivedPositions = null, inspectedGaps = null } = {}) {
     const reverseStartedAt = Date.now();
     let confirmedIdle = 0;
     const stability = scrollRuntime().createStabilityState();
@@ -3604,7 +3635,7 @@
         scrollRuntime().resetStabilityState(stability);
       }
 
-      if (granularCapture) await waitForReverseWindowLoad(map.size);
+      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
@@ -3657,7 +3688,7 @@
 
       if (sharedConversationStartVisible() && !granularCapture) return;
 
-      if (granularCapture) await waitForReverseWindowLoad(map.size);
+      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
@@ -3694,7 +3725,7 @@
         });
 
         await sleep(700);
-        if (granularCapture) await waitForReverseWindowLoad(map.size);
+        if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
         await expandVisible();
         if (settings.includeReasoning) await expandReasoningVisible();
         collect(map, order, settings, checkpointBoundary);
@@ -5008,7 +5039,7 @@
 
 
 
-  async function walkDownFullLegacy(map, order, settings, boundary, { hydrateVisibleImages = true } = {}) {
+  async function walkDownFullLegacy(map, order, settings, boundary, { hydrateVisibleImages = true, fastReconcile = false, archivedPositions = null, inspectedGaps = null } = {}) {
     // Restore the pre-0.3.97 traversal principle: collection must reach the
     // fixed end; seams are audited in the independent final comparison, not
     // used to send the main collector endlessly backward.
@@ -5022,7 +5053,7 @@
     for (let i = 0; Date.now() - startedAt < 4 * 60 * 60 * 1000; i++) {
       await waitIfPaused();
       await recoverVisibleLoadError('walk', map.size);
-      await waitForReverseWindowLoad(map.size);
+      await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const visibleIds = collect(map, order, settings, boundary);
@@ -5051,7 +5082,7 @@
       });
       const afterStep = sampleCaptureScroller();
       const verifiedForwardStep = measuredAdjacentScroll(before, afterStep, step);
-      await waitForReverseWindowLoad(map.size);
+      await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const nextIds = collect(map, order, settings, boundary, { verifiedForwardStep });
@@ -5712,6 +5743,17 @@
       ? options.resumeTailSignatures.filter(Boolean)
       : [];
     const existingArchiveId = String(options.existingArchiveId || '');
+    const reconcileArchivePositions = new Map();
+    const reconciledGapWitnesses = new Set();
+    if (mode === 'reconcile' && existingArchiveId) {
+      const value = (await chrome.storage.local.get('archive:' + existingArchiveId))[
+        'archive:' + existingArchiveId
+      ];
+      (value?.messages || []).forEach((message, index) => {
+        const id = messageStrongId(message);
+        if (id) reconcileArchivePositions.set(id, index);
+      });
+    }
     const existingDraftId = String(options.existingDraftId || '');
     const fixedCaptureBoundary = normalizedBoundary(options.fixedCaptureBoundary);
     const map = new Map();
@@ -6133,7 +6175,10 @@
       const queueFragmentResume = resumedQueueMode === 'fragment';
       const walkResult = (mode === 'full' || mode === 'reconcile')
         ? await walkDownFullLegacy(map, order, settings, boundary, {
-            hydrateVisibleImages: mode === 'full'
+            hydrateVisibleImages: mode === 'full',
+            fastReconcile: mode === 'reconcile',
+            archivedPositions: reconcileArchivePositions,
+            inspectedGaps: reconciledGapWitnesses
           })
         : await walkDown(map, order, settings, boundary, {
             bursts: 1,
@@ -6209,7 +6254,12 @@
         state.manualTopConfirmed = false;
         try {
           await reachTop(verifyMap, verifyOrder, settings, reverseWindows,
-            null, null, { granularCapture: true, requiredTopId: reverseTargetId });
+            null, null, {
+              granularCapture: true, requiredTopId: reverseTargetId,
+              fastReconcile: mode === 'reconcile',
+              archivedPositions: reconcileArchivePositions,
+              inspectedGaps: reconciledGapWitnesses
+            });
         } finally {
           state.strictChronology = savedStrict;
           state.manualTopConfirmed = savedManualTop;
