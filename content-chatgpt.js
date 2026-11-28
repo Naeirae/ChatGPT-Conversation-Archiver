@@ -3558,17 +3558,21 @@
         previous = signature;
         stableAt = Date.now();
       }
-      if (ids.length && Date.now() - stableAt >= 800 &&
-          longestUserRun < 3 && !visibleRetryButton()) return;
+      // Consecutive user turns can be legitimate, and ChatGPT can mount
+      // assistant turns late. Give those windows extra time, but never
+      // block physical upward scrolling merely because of the roles.
+      const quietMs = longestUserRun >= 3 ? 4000 : 800;
+      if (ids.length && Date.now() - stableAt >= quietMs &&
+          !visibleRetryButton()) return;
       await sleep(250);
     }
     throw new Error(
-      'Обратный добор: участок не удалось подтвердить после ожидания загрузки ответов ChatGPT. ' +
-      'Незавершённый проход сохранён; пропущенные ответы не выдумываются.'
+      'Обратный добор: область переписки не стабилизировалась за 15 секунд. ' +
+      'Черновик сохранён, не объявляю отсутствие ответов ChatGPT.'
     );
   }
 
-  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false } = {}) {
+  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '' } = {}) {
     const reverseStartedAt = Date.now();
     let confirmedIdle = 0;
     const stability = scrollRuntime().createStabilityState();
@@ -3599,6 +3603,17 @@
       collect(map, order, settings, checkpointBoundary);
       recordNavigationWindow(navigationWindows, settings, checkpointBoundary);
 
+      // The reverse pass ends only when it has physically reached the first
+      // immutable message of the previously captured snapshot. A stationary
+      // virtualized window elsewhere is not the conversation start.
+      if (granularCapture && requiredTopId && map.has(requiredTopId)) {
+        await progress('Этап 3/3: обратный добор дошёл до первой реплики · ' +
+          map.size + ' сообщений', map.size, {
+          phase: 'finalizing', reverseTopConfirmed: true, force: true
+        });
+        return;
+      }
+
       if (startAnchor && orderedTurns().some(turn =>
         anchorMatches({
           id: turnStableKey(turn),
@@ -3608,8 +3623,9 @@
 
       const before = scrollObservation(map.size);
 
-      await progress('Этап 1/3: физически иду к началу · найдено ' + map.size + ' сообщений', map.size, {
-        phase: 'top',
+      await progress((granularCapture ? 'Этап 3/3: добираю снизу вверх · ' : 'Этап 1/3: физически иду к началу · ') +
+        'найдено ' + map.size + ' сообщений', map.size, {
+        phase: granularCapture ? 'finalizing' : 'top',
         iteration: i + 1,
         topIdleConfirmations: confirmedIdle
       });
@@ -3639,6 +3655,17 @@
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
       recordNavigationWindow(navigationWindows, settings, checkpointBoundary);
+
+      // The reverse pass ends only when it has physically reached the first
+      // immutable message of the previously captured snapshot. A stationary
+      // virtualized window elsewhere is not the conversation start.
+      if (granularCapture && requiredTopId && map.has(requiredTopId)) {
+        await progress('Этап 3/3: обратный добор дошёл до первой реплики · ' +
+          map.size + ' сообщений', map.size, {
+          phase: 'finalizing', reverseTopConfirmed: true, force: true
+        });
+        return;
+      }
 
       if (startAnchor && orderedTurns().some(turn =>
         anchorMatches({
@@ -3678,6 +3705,12 @@
       }
 
       if (confirmedIdle >= 2) {
+        if (granularCapture && requiredTopId && !map.has(requiredTopId)) {
+          throw new Error(
+            'Обратный добор остановился раньше первой сохранённой реплики. ' +
+            'Начало не подтверждено, черновик сохранён.'
+          );
+        }
         if (startAnchor) {
           throw new Error('Не удалось найти отмеченное начало: достигнуто начало переписки.');
         }
@@ -6143,6 +6176,13 @@
       if (mode === 'full' || mode === 'reconcile') {
         const firstMessages = order.map(id => map.get(id)).filter(Boolean);
         const firstRefs = firstMessages.map(navigationRef);
+        const reverseTargetId = messageStrongId(firstMessages[0]);
+        if (!reverseTargetId) {
+          throw new Error(
+            'Обратный добор не может подтвердить первую реплику без устойчивого ID. ' +
+            'Архив оставлен незавершённым.'
+          );
+        }
         await progress(
           'Этап 3/3: контрольный проход — сверяю сообщения и изображения…',
           firstMessages.length,
@@ -6160,7 +6200,7 @@
         state.manualTopConfirmed = false;
         try {
           await reachTop(verifyMap, verifyOrder, settings, reverseWindows,
-            null, null, { granularCapture: true });
+            null, null, { granularCapture: true, requiredTopId: reverseTargetId });
         } finally {
           state.strictChronology = savedStrict;
           state.manualTopConfirmed = savedManualTop;
