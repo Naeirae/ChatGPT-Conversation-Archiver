@@ -79,8 +79,10 @@ function renderCaptureProgress(job, running) {
   const fragmentPreflight = isFragment && job?.phase === 'top'
     ? String(job?.message || '').trim()
     : '';
-  $('capturePhase').textContent = fragmentPreflight
-    ? fragmentPreflight
+  $('capturePhase').textContent = job?.status === 'starting'
+    ? 'Подготовка рабочей вкладки · прокрутка ещё не началась'
+    : fragmentPreflight
+      ? fragmentPreflight
     : imageHydrationActive
       ? 'Этап 3/3 · Загружаю картинки'
       : isFragment
@@ -1428,7 +1430,9 @@ function render(data) {
   $('clearMarkers').disabled = Boolean(running);
   $('openMarkingTab').disabled = Boolean(running);
   $('capture').disabled = Boolean(running);
-  $('capture').textContent = running
+  $('capture').textContent = job?.status === 'starting'
+    ? 'Подготавливаю вкладку ChatGPT…'
+    : running
     ? (isFragmentRun
         ? 'Собирается основной архив по отметкам…'
         : (job?.captureTarget === 'copy' ? 'Сбор идёт в фоновой вкладке…' : 'Сбор идёт в текущей вкладке…'))
