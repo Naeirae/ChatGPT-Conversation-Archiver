@@ -1949,13 +1949,13 @@ async function ensureChatGptContentScript(tabId, jobId, options = {}) {
 
   let ping = null;
   try {
-    ping = await chrome.tabs.sendMessage(tabId, { type: 'ARCHIVER_PING' });
+    ping = await withTimeout(chrome.tabs.sendMessage(tabId, { type: 'ARCHIVER_PING' }), 6000, 'Проверка сборщика ChatGPT');
   } catch (_) {}
 
   if (!ping?.ok || ping.version !== expectedVersion) {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['content-chatgpt.js'] });
+    await withTimeout(chrome.scripting.executeScript({ target: { tabId }, files: ['content-chatgpt.js'] }), 20000, 'Загрузка сборщика в рабочую вкладку');
     await sleep(80);
-    ping = await chrome.tabs.sendMessage(tabId, { type: 'ARCHIVER_PING' }).catch(() => null);
+    ping = await withTimeout(chrome.tabs.sendMessage(tabId, { type: 'ARCHIVER_PING' }), 6000, 'Проверка загруженного сборщика').catch(() => null);
   }
 
   if (!ping?.ok || ping.version !== expectedVersion) {
@@ -1965,7 +1965,7 @@ async function ensureChatGptContentScript(tabId, jobId, options = {}) {
     );
   }
 
-  const result = await chrome.tabs.sendMessage(tabId, payload);
+  const result = await withTimeout(chrome.tabs.sendMessage(tabId, payload), 12000, 'Запуск сборщика ChatGPT');
   if (!result?.ok) throw new Error(result?.error || 'Скрипт сбора во вкладке не запустился.');
   if (result.jobId && result.jobId !== jobId) {
     throw new Error('Предыдущий сбор в этой вкладке ещё завершает работу; новая попытка пока не запущена.');
@@ -2607,6 +2607,7 @@ async function startCapture({
         ? (resumeTailSignatures[resumeTailSignatures.length - 1] || '')
         : (lastExistingMessage ? messageSignature(lastExistingMessage.role, lastExistingMessage.text) : '');
 
+    await setJob({ message: 'Запускаю скрипт сверки в рабочей вкладке…' });
     await ensureChatGptContentScript(captureTab.id, jobId, {
       mode,
       resumeAnchorId,
@@ -2620,6 +2621,7 @@ async function startCapture({
       seekMarkedStart: mode === 'fragment' && captureTarget === 'copy'
     });
     collectorStarted = true;
+    await setJob({ message: 'Сборщик запущен; ожидаю первую физическую прокрутку…' });
     await assertLaunchActive();
 
     if (captureTarget === 'copy') {
