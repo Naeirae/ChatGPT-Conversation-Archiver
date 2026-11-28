@@ -34,7 +34,7 @@ test('HTTP 403 in GitHub REST API triggers raw.githubusercontent.com fallback', 
     const isManagedPath=path=>['manifest.json','popup.js'].includes(path);
     let activeSnapshotRef='main';
     ${segment}
-    fetchRepositorySnapshot;
+    fetchRepositorySnapshot();
   `;
   const snapshot = await runInNewContext(wrapped, {
     fetch,TextEncoder,TextDecoder,Uint8Array,URL,Set,Date,
