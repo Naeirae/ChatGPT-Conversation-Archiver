@@ -111,3 +111,26 @@ test('three or more consecutive user messages trigger a longer wait, not permane
   assert.match(code, /Date\.now\(\) - stableAt >= quietMs/);
   assert.doesNotMatch(code, /longestUserRun < 3/);
 });
+
+test('reverse loader with consecutive user turns eventually releases the scroll', async () => {
+  const start = source.indexOf('  async function waitForReverseWindowLoad(');
+  const end = source.indexOf('  async function reachTop(', start);
+  let elapsed = 0;
+  const mockTurns = Array.from({ length: 4 }, (_, i) => ({ id: String(i), role: 'user' }));
+  const wait = runInNewContext(source.slice(start, end) +
+    '\\n waitForReverseWindowLoad', {
+    Date: { now: () => elapsed },
+    waitIfPaused: async () => {},
+    visibleRetryButton: () => null,
+    recoverVisibleLoadError: async () => {},
+    expandVisible: async () => {},
+    orderedTurns: () => mockTurns,
+    turnIntersectsCaptureViewport: () => true,
+    turnStableKey: turn => turn.id,
+    turnTextSignature: turn => turn.id,
+    roleOf: turn => turn.role,
+    sleep: async ms => { elapsed += ms; }
+  });
+  await wait(4);
+  assert.equal(elapsed, 4000);
+});
