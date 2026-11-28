@@ -276,3 +276,26 @@ test('incomplete full-capture window is checkpointed before throwing', () => {
   assert.match(block,/const requireLoadedWindow = async \(\) =>/);
   assert.match(block,/collect\(map, order, settings, boundary\);\s*await saveRecoveryCheckpoint\(map, order, boundary, \{ force: true \}\);\s*throw error/);
 });
+
+test('viewport with a visible loading placeholder must stay blocked', async () => {
+  const start=source.indexOf('  async function waitForReverseWindowLoad(');
+  const end=source.indexOf('  async function reachTop(',start);
+  const code=source.slice(start,end);
+  let elapsed=0;
+  const doc={querySelectorAll:()=>[{
+    closest:()=>true,
+    getBoundingClientRect:()=>({width:30,height:30,left:20,right:50,top:20,bottom:50})
+  }]};
+  const wait=runInNewContext(code+'\n waitForReverseWindowLoad',{
+    Date:{now:()=>elapsed}, document:doc,window:{innerWidth:1000,innerHeight:800},
+    waitIfPaused:async()=>{},visibleRetryButton:()=>null,
+    recoverVisibleLoadError:async()=>{},expandVisible:async()=>{},
+    orderedTurns:()=>[{id:'user',role:'user'},{id:'answer',role:'assistant'}],
+    turnIntersectsCaptureViewport:()=>true,turnStableKey:x=>x.id,
+    turnTextSignature:x=>x.id,roleOf:x=>x.role,
+    sleep:async ms=>{elapsed+=ms},progress:async()=>{},
+    state:{verificationPassActive:false}
+  });
+  await assert.rejects(wait(2,{fastFullCapture:true}),/Догрузка ChatGPT не подтвердилась/);
+  assert.equal(elapsed,120000);
+});
