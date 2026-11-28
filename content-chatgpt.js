@@ -2867,6 +2867,22 @@
     return merged;
   }
 
+  function suspectedUnloadedAssistantRuns(messages, minimum = 4) {
+    const runs = [];
+    let begin = -1;
+    for (let i = 0; i <= messages.length; i++) {
+      if (messages[i]?.role === 'user') {
+        if (begin < 0) begin = i;
+      } else if (begin >= 0) {
+        if (i - begin >= minimum) {
+          runs.push({ start: begin, end: i - 1, count: i - begin });
+        }
+        begin = -1;
+      }
+    }
+    return runs;
+  }
+
   function reconcileNavigationCoverage(capturedMessages, navigationMessages, navigationSequence) {
     const result = [...(capturedMessages || [])];
     const navMessages = [...(navigationMessages || [])];
@@ -3553,10 +3569,12 @@
   }
 
   async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false } = {}) {
+    const reverseStartedAt = Date.now();
     let confirmedIdle = 0;
     const stability = scrollRuntime().createStabilityState();
 
-    for (let i = 0; i < (granularCapture ? 50000 : 320); i++) {
+    for (let i = 0; i < (granularCapture ? 50000 : 320) &&
+         (!granularCapture || Date.now() - reverseStartedAt < 4 * 60 * 60 * 1000); i++) {
       await waitIfPaused();
 
       if (state.manualTopConfirmed && !granularCapture) {
@@ -6160,6 +6178,17 @@
             !sameNavigationRef(navigationRef(firstMessages[firstMessages.length - 1]),
               navigationRef(verifyMessages[verifyMessages.length - 1]))) {
           throw new Error('Обратный добор не подтвердил обе границы исходного снимка. Черновик сохранён.');
+        }
+        // Long user-only runs can be legitimate, but cannot certify a full
+        // archive when assistant turns are known to load late. Do not invent
+        // any replies or silently claim completeness after two matching scans.
+        const suspiciousRuns = suspectedUnloadedAssistantRuns(verifyMessages);
+        if (suspiciousRuns.length) {
+          throw new Error(
+            'Обратный добор обнаружил ' + suspiciousRuns.length +
+            ' участок(ов) с четырьмя и более пользовательскими репликами подряд. ' +
+            'Ответы ChatGPT могли не загрузиться; архив оставлен незавершённым для проверки.'
+          );
         }
         const forwardIds = firstMessages.map(messageStrongId);
         const reverseIds = verifyMessages.map(messageStrongId);
