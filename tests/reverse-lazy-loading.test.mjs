@@ -29,6 +29,21 @@ test('reverse windows recover a late-loaded ChatGPT reply in chronological order
     ['start','a1','u2','u3','a3','u4','u5','end']);
 });
 
+test('unconfirmed runs of user messages are flagged without inventing assistant text', () => {
+  const start = source.indexOf('  function suspectedUnloadedAssistantRuns(');
+  const end = source.indexOf('  function reconcileNavigationCoverage(', start);
+  assert.ok(start > 0 && end > start);
+  const identify = runInNewContext(source.slice(start, end) +
+    '\\n suspectedUnloadedAssistantRuns');
+  assert.equal(identify([
+    {role:'assistant'}, {role:'user'}, {role:'user'}, {role:'user'},
+    {role:'user'}, {role:'assistant'}
+  ]).length, 1);
+  assert.equal(identify([
+    {role:'assistant'}, {role:'user'}, {role:'user'}, {role:'assistant'}
+  ]).length, 0);
+});
+
 test('reverse full verification waits for loading, uses granular upward scroll and preserves drafts', () => {
   const reverseStart = source.indexOf('  async function waitForReverseWindowLoad(');
   const reverseEnd = source.indexOf('  async function reachTop(', reverseStart);
