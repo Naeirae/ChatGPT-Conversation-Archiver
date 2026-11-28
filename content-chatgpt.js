@@ -4968,7 +4968,7 @@
 
 
 
-  async function walkDownFullLegacy(map, order, settings, boundary) {
+  async function walkDownFullLegacy(map, order, settings, boundary, { hydrateVisibleImages = true } = {}) {
     // Restore the pre-0.3.97 traversal principle: collection must reach the
     // fixed end; seams are audited in the independent final comparison, not
     // used to send the main collector endlessly backward.
@@ -4991,7 +4991,7 @@
             captureWindowEvidence: state.captureWindowEvidence, force: true });
         await saveRecoveryCheckpoint(map, order, boundary, { force: true });
       }
-      await hydrateSequentialImages(visibleIds.map(id => map.get(id)).filter(Boolean),
+      if (hydrateVisibleImages) await hydrateSequentialImages(visibleIds.map(id => map.get(id)).filter(Boolean),
         imageAttempts, { visibleOnly: true, walkStep: i });
       if (boundaryIsVisible(boundary)) {
         await saveRecoveryCheckpoint(map, order, boundary, { force: true });
@@ -5013,7 +5013,7 @@
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       const nextIds = collect(map, order, settings, boundary, { verifiedForwardStep });
-      await hydrateSequentialImages(nextIds.map(id => map.get(id)).filter(Boolean),
+      if (hydrateVisibleImages) await hydrateSequentialImages(nextIds.map(id => map.get(id)).filter(Boolean),
         imageAttempts, { visibleOnly: true, walkStep: i });
       if (boundaryIsVisible(boundary)) {
         await saveRecoveryCheckpoint(map, order, boundary, { force: true });
@@ -6090,7 +6090,9 @@
         ? resumedDraft?.captureMode || '' : '';
       const queueFragmentResume = resumedQueueMode === 'fragment';
       const walkResult = (mode === 'full' || mode === 'reconcile')
-        ? await walkDownFullLegacy(map, order, settings, boundary)
+        ? await walkDownFullLegacy(map, order, settings, boundary, {
+            hydrateVisibleImages: mode === 'full'
+          })
         : await walkDown(map, order, settings, boundary, {
             bursts: 1,
             requireBoundary: mode === 'fragment' || queueFragmentResume,
