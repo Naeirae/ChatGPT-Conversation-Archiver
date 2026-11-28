@@ -4164,7 +4164,7 @@ async function handleCaptureComplete(message) {
     const imageReady = Number(archive.imageBinaryReady || 0);
     const imageFailed = Number(archive.imageBinaryFailed || 0);
     const finalMessage =
-      'Сверка завершена.' +
+      'Сверка локального архива завершена. Связанный Google Doc не изменён.' +
       (repaired ? ' Восстановлено сообщений: ' + repaired + '.' : ' Сообщения совпадают.') +
       (imageTotal
         ? ' Картинки: готово ' + imageReady + '/' + imageTotal +
