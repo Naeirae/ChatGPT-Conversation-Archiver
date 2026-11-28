@@ -5769,6 +5769,7 @@
     let navigationSequence = [];
     let firstPassCount = 0;
     let secondPassCount = 0;
+    let unresolvedSuspectedRuns = 0;
     const sequentialImageSources = new Map();
     let matchedAnchorId = resumeAnchorId;
     let matchedAnchorSignature = resumeAnchorSignature;
@@ -6284,7 +6285,8 @@
         // archive when assistant turns are known to load late. Do not invent
         // any replies or silently claim completeness after two matching scans.
         const suspiciousRuns = suspectedUnloadedAssistantRuns(verifyMessages);
-        if (suspiciousRuns.length) {
+        unresolvedSuspectedRuns = suspiciousRuns.length;
+        if (mode === 'full' && suspiciousRuns.length) {
           throw new Error(
             'Обратный добор обнаружил ' + suspiciousRuns.length +
             ' участок(ов) с четырьмя и более пользовательскими репликами подряд. ' +
@@ -6861,6 +6863,7 @@
         lastImageBinaryReady: binaryStats.embedded,
         lastImageBinaryFailed: binaryStats.failed,
         lastCaptureMode: mode,
+        reconcileSuspectedRuns: mode === 'reconcile' ? unresolvedSuspectedRuns : undefined,
         firstPassCount: undefined,
         secondPassCount: undefined,
         passCountMatch: undefined,
