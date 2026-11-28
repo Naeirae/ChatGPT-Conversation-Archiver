@@ -3535,6 +3535,9 @@
   // possible, so this is a fail-closed loading check, not invented replies.
   // During a local archive reconciliation, unchanged windows are cheap:
   // wait for suspect gaps, not for every scroll increment.
+  // A suspicious viewport is not "loaded" merely because its visible
+  // signatures have stopped changing. Never scroll past an unresolved seam.
+  // The caller saves the chronological draft on failure.
   async function waitForReverseWindowLoad(count, {
     fastReconcile = false, fastFullCapture = false,
     archivedPositions = null, inspectedGaps = null
@@ -3542,9 +3545,10 @@
     const startedAt = Date.now();
     let previous = '';
     let stableAt = Date.now();
-    let suspectKey = '';
-    let quietMs = fastReconcile ? 450 : 1800;
-    while (Date.now() - startedAt < 120000) {
+    let lastStatusAt = 0;
+    const maxWaitMs = 120000;
+    const fastMode = fastReconcile || fastFullCapture;
+    while (Date.now() - startedAt < maxWaitMs) {
       await waitIfPaused();
       if (visibleRetryButton()) {
         await recoverVisibleLoadError('reverse', count);
@@ -3556,22 +3560,18 @@
       const signature = ids.join('|');
       const roles = turns.map(roleOf);
       let runStart = -1;
-      let longestUserRun = 0;
       let potentialGap = '';
       for (let i = 0; i <= roles.length; i++) {
         if (roles[i] === 'user') {
           if (runStart < 0) runStart = i;
         } else if (runStart >= 0) {
           const length = i - runStart;
-          longestUserRun = Math.max(longestUserRun, length);
-          if (length >= (fastReconcile || fastFullCapture ? 2 : 3) && !potentialGap) {
+          if (length >= (fastMode ? 2 : 3) && !potentialGap) {
             potentialGap = 'users:' + ids.slice(runStart, i).join('|');
           }
           runStart = -1;
         }
       }
-      // If the source DOM jumps over a message already in the saved archive,
-      // wait for it to mount instead of scrolling away from the gap.
       if (!potentialGap && fastReconcile && archivedPositions?.size) {
         for (let i = 1; i < ids.length; i++) {
           const left = archivedPositions.get(ids[i - 1]);
@@ -3582,34 +3582,39 @@
           }
         }
       }
-      suspectKey = potentialGap;
-      const alreadyWaited = Boolean(suspectKey && inspectedGaps?.has(suspectKey));
-      quietMs = fastReconcile
-        ? (suspectKey && !alreadyWaited ? (longestUserRun >= 3 ? 30000 : 12000) : 450)
-        : fastFullCapture
-          ? (suspectKey && !alreadyWaited ? (longestUserRun >= 3 ? 30000 : 12000) : 700)
-          : (longestUserRun >= 3 ? 30000 : 1800);
+      // Do not let a timestamp or a "previously inspected" key certify
+      // missing content. A gap clears only when new DOM turns resolve it.
+      if (potentialGap) {
+        if (inspectedGaps) inspectedGaps.delete(potentialGap);
+        if (Date.now() - lastStatusAt >= 2500 || !lastStatusAt) {
+          lastStatusAt = Date.now();
+          await progress(
+            (fastReconcile ? 'Сверка' : 'Полный сбор') +
+            ': остановлен на возможном пропуске, жду ответа ChatGPT · ' +
+            Math.round((Date.now() - startedAt) / 1000) + ' с',
+            count, {
+              phase: state.verificationPassActive ? 'finalizing' : 'walk',
+              waitingForAssistant: true, unresolvedGap: potentialGap,
+              force: true
+            }
+          );
+        }
+        await sleep(250);
+        continue;
+      }
       if (signature !== previous) {
         previous = signature;
         stableAt = Date.now();
       }
-      if (suspectKey && !alreadyWaited && Date.now() - startedAt >= 2000 &&
-          (Date.now() - startedAt) % 5000 < 250) {
-        await progress((fastReconcile ? 'Сверка' : 'Полный сбор') + ': жду догрузки подозрительного участка · ' +
-          Math.round((Date.now() - startedAt) / 1000) + ' с', count,
-          { phase: state.verificationPassActive ? 'finalizing' : 'walk',
-            waitingForAssistant: true, force: true });
-      }
+      const quietMs = fastReconcile ? 450 : fastFullCapture ? 700 : 1800;
       if (ids.length && Date.now() - stableAt >= quietMs &&
-          !visibleRetryButton()) {
-        if (suspectKey && inspectedGaps) inspectedGaps.add(suspectKey);
-        return;
-      }
+          !visibleRetryButton()) return;
       await sleep(250);
     }
     throw new Error(
-      'Участок переписки не стабилизировался за две минуты. ' +
-      'Черновик сохранён, не объявляю отсутствие ответов ChatGPT.'
+      'Догрузка ChatGPT не подтвердилась за две минуты. ' +
+      'На участке остался возможный пропуск ответа; переход дальше запрещён. ' +
+      'Незавершённый архив сохранён для продолжения.'
     );
   }
 
