@@ -3568,7 +3568,7 @@
         return;
       }
 
-      if (sharedConversationStartVisible()) return;
+      if (sharedConversationStartVisible() && !granularCapture) return;
 
       if (await recoverVisibleLoadError('top', map.size)) {
         confirmedIdle = 0;
@@ -3614,7 +3614,7 @@
         return;
       }
 
-      if (sharedConversationStartVisible()) return;
+      if (sharedConversationStartVisible() && !granularCapture) return;
 
       if (granularCapture) await waitForReverseWindowLoad(map.size);
       await expandVisible();
@@ -6140,7 +6140,7 @@
         state.manualTopConfirmed = false;
         try {
           await reachTop(verifyMap, verifyOrder, settings, reverseWindows,
-            null, boundary, { granularCapture: true });
+            null, null, { granularCapture: true });
         } finally {
           state.strictChronology = savedStrict;
           state.manualTopConfirmed = savedManualTop;
