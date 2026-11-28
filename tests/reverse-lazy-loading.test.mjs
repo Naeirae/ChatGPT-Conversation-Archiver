@@ -51,7 +51,7 @@ test('reverse full verification waits for loading, uses granular upward scroll a
   assert.match(wait, /recoverVisibleLoadError\('reverse'/);
   assert.match(wait, /longestUserRun < 3/);
   assert.match(wait, /throw new Error/);
-  const full = source.slice(source.indexOf("      if (mode === 'full') {\n        const firstMessages"));
+  const full = source.slice(source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\n        const firstMessages"));
   assert.match(full, /granularCapture: true/);
   assert.match(full, /buildNavigationSequence\(reverseWindows\)/);
   assert.match(full, /Обратный добор не нашёл часть сообщений/);
@@ -60,14 +60,16 @@ test('reverse full verification waits for loading, uses granular upward scroll a
     /await reachTopWithoutCapture\(firstMessages\.length/);
 });
 
-test('saved-archive reconcile uses the same reverse lazy-load verification as full capture', () => {
-  const blockStart = source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\\n        const firstMessages");
-  assert.ok(blockStart >= 0, 'reconcile must enter reverse verification');
-  const block = source.slice(blockStart, source.indexOf("      await progress(\\n        mode === 'compare'", blockStart));
-  assert.match(block, /waitForReverseWindowLoad|granularCapture: true/);
+test('saved-archive reconcile uses reverse lazy-load verification', () => {
+  const start = source.indexOf("      if (mode === 'full' || mode === 'reconcile') {");
+  assert.ok(start >= 0);
+  const end = source.indexOf("      await progress(\\n        mode === 'compare'", start);
+  assert.ok(end > start);
+  const block = source.slice(start, end);
+  assert.match(block, /granularCapture: true/);
   assert.match(block, /rebuildCaptureMap\\(map, order, verifiedMessages\\)/);
-  const finalCollect = source.slice(source.indexOf('      const finalTouchedIds ='), source.indexOf('      let capturedMessages ='));
+  const finalCollect = source.slice(source.indexOf('      const finalTouchedIds ='),
+    source.indexOf('      let capturedMessages ='));
   assert.match(finalCollect, /mode === 'reconcile'/);
-  const legacy = source.slice(source.indexOf('      if (mode === \'images\' || mode === \'images-draft\') {\\n        const reconciliation'));
-  assert.ok(legacy, 'reconcile must not reintroduce weak navigational coverage');
+  assert.ok(source.includes("      if (mode === 'images' || mode === 'images-draft') {\\n        const reconciliation"));
 });
