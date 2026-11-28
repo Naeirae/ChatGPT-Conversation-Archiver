@@ -49,7 +49,7 @@ test('reverse full verification waits for loading, uses granular upward scroll a
   const reverseEnd = source.indexOf('  async function reachTop(', reverseStart);
   const wait = source.slice(reverseStart, reverseEnd);
   assert.match(wait, /recoverVisibleLoadError\('reverse'/);
-  assert.match(wait, /quietMs = longestUserRun >= 3 \? 4000 : 800/);
+  assert.match(wait, /quietMs = longestUserRun >= 3 \? 30000 : 1800/);
   assert.doesNotMatch(wait, /longestUserRun < 3/);
   assert.match(wait, /throw new Error/);
   const full = source.slice(source.indexOf("      if (mode === 'full' || mode === 'reconcile') {\n        const firstMessages"));
@@ -107,7 +107,7 @@ test('three or more consecutive user messages trigger a longer wait, not permane
   const start = source.indexOf('  async function waitForReverseWindowLoad(');
   const end = source.indexOf('  async function reachTop(', start);
   const code = source.slice(start, end);
-  assert.match(code, /longestUserRun >= 3 \? 4000 : 800/);
+  assert.match(code, /longestUserRun >= 3 \? 30000 : 1800/);
   assert.match(code, /Date\.now\(\) - stableAt >= quietMs/);
   assert.doesNotMatch(code, /longestUserRun < 3/);
 });
@@ -129,8 +129,19 @@ test('reverse loader with consecutive user turns eventually releases the scroll'
     turnStableKey: turn => turn.id,
     turnTextSignature: turn => turn.id,
     roleOf: turn => turn.role,
-    sleep: async ms => { elapsed += ms; }
+    sleep: async ms => { elapsed += ms; },
+    progress: async () => {},
+    state: { verificationPassActive: true }
   });
   await wait(4);
-  assert.equal(elapsed, 4000);
+  assert.equal(elapsed, 30000);
+});
+
+test('slow-loading assistant windows wait during both forward steps', () => {
+  const first=source.indexOf('  async function walkDownFullLegacy(');
+  const last=source.indexOf('  async function walkDown(',first);
+  const block=source.slice(first,last);
+  assert.ok(first>=0 && last>first);
+  assert.equal(block.split('await waitForReverseWindowLoad(map.size)').length-1,2);
+  assert.match(source,/Date\.now\(\) - startedAt < 120000/);
 });
