@@ -34,7 +34,7 @@ test('unconfirmed runs of user messages are flagged without inventing assistant 
   const end = source.indexOf('  function reconcileNavigationCoverage(', start);
   assert.ok(start > 0 && end > start);
   const identify = runInNewContext(source.slice(start, end) +
-    '\\n suspectedUnloadedAssistantRuns');
+    '\n suspectedUnloadedAssistantRuns');
   assert.equal(identify([
     {role:'assistant'}, {role:'user'}, {role:'user'}, {role:'user'},
     {role:'user'}, {role:'assistant'}
