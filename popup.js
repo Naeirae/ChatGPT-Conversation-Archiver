@@ -2143,7 +2143,7 @@ $('recoverMissingArchive').onclick = async () => {
   }
   const button = $('recoverMissingArchive');
   button.disabled = true;
-  setStatus('Добираю сообщения и изображения из исходного чата. Google Docs не открываю…', false, true);
+  setStatus('Сверяю исходный чат с локальным архивом и добираю пропущенное…', false, true);
   try {
     const result = await chrome.runtime.sendMessage({
       type: 'ARCHIVER_RECONCILE_SAVED_ARCHIVE',
