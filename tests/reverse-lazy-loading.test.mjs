@@ -72,3 +72,9 @@ test('saved-archive reconcile uses reverse lazy-load verification', () => {
     source.indexOf('let capturedMessages ='));
   assert.match(finalCollect, /mode === 'reconcile'/);
 });
+
+test('saved repair carries original snapshot boundary into background collector', () => {
+  const worker = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
+  const forwarding = worker.split("(['reconcile', 'images', 'resume-draft', 'images-draft'].includes(mode) || resumeNavigation) ? fixedCaptureBoundary : null");
+  assert.equal(forwarding.length - 1, 3);
+});
