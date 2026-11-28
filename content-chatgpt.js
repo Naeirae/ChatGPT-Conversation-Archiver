@@ -3613,7 +3613,7 @@
     );
   }
 
-  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '', fastReconcile = false, archivedPositions = null, inspectedGaps = null } = {}) {
+  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '', fastReconcile = false, fastFullCapture = false, archivedPositions = null, inspectedGaps = null } = {}) {
     const reverseStartedAt = Date.now();
     let confirmedIdle = 0;
     const stability = scrollRuntime().createStabilityState();
@@ -3638,7 +3638,7 @@
         scrollRuntime().resetStabilityState(stability);
       }
 
-      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
+      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
@@ -3675,9 +3675,9 @@
       // inner container. Keep physically probing upward and require several
       // unchanged message windows, as the pre-0.3.98 collector did.
       await physicalScroll('up', granularCapture ? 1 : (confirmedIdle > 0 ? 12 : 9), {
-        settleTimeout: granularCapture ? (fastReconcile ? 850 : 1600) : 4500,
-        quietWindow: granularCapture ? (fastReconcile ? 180 : 250) : 450,
-        ...(granularCapture ? { wheelDelta: fastReconcile ? 440 : 220 } : {})
+        settleTimeout: granularCapture ? (fastReconcile ? 850 : fastFullCapture ? 1150 : 1600) : 4500,
+        quietWindow: granularCapture ? (fastReconcile ? 180 : fastFullCapture ? 250 : 250) : 450,
+        ...(granularCapture ? { wheelDelta: fastReconcile ? 440 : fastFullCapture ? 280 : 220 } : {})
       });
 
       if (state.manualTopConfirmed && !granularCapture) {
@@ -3691,7 +3691,7 @@
 
       if (sharedConversationStartVisible() && !granularCapture) return;
 
-      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
+      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
       collect(map, order, settings, checkpointBoundary);
@@ -3728,7 +3728,7 @@
         });
 
         await sleep(700);
-        if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, archivedPositions, inspectedGaps });
+        if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
         await expandVisible();
         if (settings.includeReasoning) await expandReasoningVisible();
         collect(map, order, settings, checkpointBoundary);
@@ -6300,6 +6300,7 @@
             null, null, {
               granularCapture: true, requiredTopId: reverseTargetId,
               fastReconcile: mode === 'reconcile',
+              fastFullCapture: mode === 'full',
               archivedPositions: reconcileArchivePositions,
               inspectedGaps: mode === 'full' ? fullLoadingWitnesses : reconciledGapWitnesses
             });
