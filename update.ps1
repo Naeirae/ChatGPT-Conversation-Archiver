@@ -216,7 +216,7 @@ try {
       $bytes = [byte[]](Get-RawFileBytes $relative $script:branch)
       $script:rawCache[$relative] = $bytes
       $remoteFiles += [pscustomobject]@{
-        path = $relative; sha = Get-GitBlobShaBytes $bytes; type = 'blob'
+        path = $relative; sha = (Get-GitBlobShaBytes $bytes); type = 'blob'
       }
     }
     $manifestBytes = [byte[]]$script:rawCache['manifest.json']
