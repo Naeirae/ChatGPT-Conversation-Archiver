@@ -5,6 +5,7 @@ const API_TREES='https://api.github.com/repos/'+REPO+'/git/trees/';
 const API_BLOBS='https://api.github.com/repos/'+REPO+'/git/blobs/';
 const RAW_BASE='https://raw.githubusercontent.com/'+REPO+'/';
 let activeSnapshotRef=BRANCH;
+let cachedRawSnapshot=null;
 const MANAGED_FILES=new Set([
   'manifest.json','service-worker.js','content-chatgpt-scroll.js','content-chatgpt.js',
   'popup.html','popup.css','popup.js',
@@ -71,6 +72,14 @@ async function fetchApiRepositorySnapshot(){
   return{commitSha,treeSha,files,manifest};
 }
 async function fetchRawRepositorySnapshot(){
+  // Cached release data avoids re-downloading every source file each time the
+  // user checks or retries a GitHub API 403. Revalidate the remote manifest.
+  const latestManifestBytes=await fetchRawBytes(BRANCH,'manifest.json');
+  const latestManifestSha=await gitBlobSha(latestManifestBytes);
+  if(cachedRawSnapshot?.manifestSha===latestManifestSha){
+    $('remoteVersion').textContent=cachedRawSnapshot.snapshot.manifest.version||'—';
+    return cachedRawSnapshot.snapshot;
+  }
   // Static release inventory avoids GitHub REST API rate limits (HTTP 403).
   // Acquire and hash every byte BEFORE changing installed extension files.
   const indexBytes=await fetchRawBytes(BRANCH,'updater-index.json');
@@ -100,7 +109,9 @@ async function fetchRawRepositorySnapshot(){
   activeSnapshotRef=BRANCH;
   $('remoteVersion').textContent=manifest.version||'—';
   log('GitHub API недоступен: использован резервный канал raw.githubusercontent.com.');
-  return{commitSha:'raw-'+manifest.version,treeSha:'',files,manifest};
+  const snapshot={commitSha:'raw-'+manifest.version,treeSha:'',files,manifest};
+  cachedRawSnapshot={manifestSha:latestManifestSha,snapshot};
+  return snapshot;
 }
 async function fetchRepositorySnapshot(){
   try{return await fetchApiRepositorySnapshot()}
@@ -224,4 +235,4 @@ $('runUpdate').onclick=runUpdate;
 $('reloadExtension').onclick=()=>{setStatus('Перезагружаю расширение…');setTimeout(()=>chrome.runtime.reload(),120)};
 $('copyLog').onclick=async()=>{await navigator.clipboard.writeText(logLines.join('\n'));setStatus('Лог скопирован.','success')};
 
-(async()=>{$('loadedVersion').textContent=chrome.runtime.getManifest().version||'—';if(typeof window.showDirectoryPicker!=='function')$('fallback').classList.remove('hidden');try{rootHandle=await loadHandle()}catch(_){}await refreshFolderState();try{const snapshot=await fetchRepositorySnapshot();log('Страница обновления готова · commit '+snapshot.commitSha.slice(0,12));}catch(error){setStatus('Не удалось проверить GitHub: '+(error.message||String(error)),'error');log('ОШИБКА GitHub: '+(error.message||String(error)))}})();
+(async()=>{$('loadedVersion').textContent=chrome.runtime.getManifest().version||'—';if(typeof window.showDirectoryPicker!=='function')$('fallback').classList.remove('hidden');try{rootHandle=await loadHandle()}catch(_){}await refreshFolderState();try{const rawManifest=await fetchRawBytes(BRANCH,'manifest.json');const remote=JSON.parse(new TextDecoder().decode(rawManifest));$('remoteVersion').textContent=remote.version||'—';log('Страница обновления готова · на GitHub версия '+(remote.version||'—'));}catch(error){log('Автопроверка версии недоступна: '+(error.message||String(error)))}})();
