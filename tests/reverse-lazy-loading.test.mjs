@@ -78,3 +78,12 @@ test('saved repair carries original snapshot boundary into background collector'
   const forwarding = worker.split("(['reconcile', 'images', 'resume-draft', 'images-draft'].includes(mode) || resumeNavigation) ? fixedCaptureBoundary : null");
   assert.equal(forwarding.length - 1, 3);
 });
+
+test('saved reconcile navigates upward without capture and scrolls downward without image hydration', () => {
+  assert.match(source, /if \(mode === 'full' \|\| mode === 'reconcile'\) \{\s*\/\/ Restore the 0\.3\.87 fast path/);
+  assert.match(source, /const walkResult = \(mode === 'full' \|\| mode === 'reconcile'\)/);
+  assert.match(source, /hydrateVisibleImages: mode === 'full'/);
+  assert.match(source, /if \(hydrateVisibleImages\) await hydrateSequentialImages\(/);
+  const verifyStart = source.indexOf("if (mode === 'full' || mode === 'reconcile') {");
+  assert.ok(verifyStart >= 0);
+});
