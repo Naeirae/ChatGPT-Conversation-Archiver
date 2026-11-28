@@ -3582,6 +3582,19 @@
           }
         }
       }
+      // Visible loading placeholders are direct evidence that ChatGPT has
+      // not finished rendering this viewport. Do not confuse them with
+      // unrelated progress indicators elsewhere in the extension or sidebar.
+      const loadingSelector = '[aria-busy="true"], [role="progressbar"], ' +
+        '[data-state="loading"], [data-testid*="loading"]';
+      const activeLoad = [...document.querySelectorAll(loadingSelector)].some(node => {
+        if (!node.closest('main, [data-turn-key], [data-testid^="conversation-turn-"]')) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.width > 1 && rect.height > 1 &&
+          rect.right > 0 && rect.left < window.innerWidth &&
+          rect.bottom > 0 && rect.top < window.innerHeight;
+      });
+      if (!potentialGap && activeLoad) potentialGap = 'visible-loading-placeholder';
       // Do not let a timestamp or a "previously inspected" key certify
       // missing content. A gap clears only when new DOM turns resolve it.
       if (potentialGap) {
