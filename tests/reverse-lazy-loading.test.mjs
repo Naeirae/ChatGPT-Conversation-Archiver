@@ -144,7 +144,8 @@ test('slow-loading assistant windows wait during both forward steps', () => {
   const last=source.indexOf('  async function walkDown(',first);
   const block=source.slice(first,last);
   assert.ok(first>=0 && last>first);
-  assert.equal(block.split('await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps })').length-1,2);
+  assert.equal(block.split('await requireLoadedWindow();').length-1,2);
+  assert.match(block, /await saveRecoveryCheckpoint\(map, order, boundary, \{ force: true \}\)/);
   assert.match(source,/Date\.now\(\) - startedAt < maxWaitMs/);
 });
 
@@ -256,4 +257,22 @@ test('full capture defers image binaries until after text verification', () => {
   assert.match(source, /const fullLoadingWitnesses = new Set\(\)/);
   assert.match(source, /const fullReverseLoadingWitnesses = new Set\(\)/);
   assert.match(source, /inspectedGaps: mode === 'full' \? fullReverseLoadingWitnesses : reconciledGapWitnesses/);
+});
+
+test('a slow section never passes merely because it was inspected earlier', () => {
+  const start = source.indexOf('  async function waitForReverseWindowLoad(');
+  const end = source.indexOf('  async function reachTop(',start);
+  const block = source.slice(start,end);
+  assert.match(block,/if \(potentialGap\)/);
+  assert.match(block,/await sleep\(250\);\s*continue;/);
+  assert.doesNotMatch(block,/inspectedGaps\.add\(suspectKey\)/);
+  assert.match(block,/Догрузка ChatGPT не подтвердилась за две минуты/);
+});
+
+test('incomplete full-capture window is checkpointed before throwing', () => {
+  const begin=source.indexOf('  async function walkDownFullLegacy(');
+  const end=source.indexOf('  async function walkDown(',begin);
+  const block=source.slice(begin,end);
+  assert.match(block,/const requireLoadedWindow = async \(\) =>/);
+  assert.match(block,/collect\(map, order, settings, boundary\);\s*await saveRecoveryCheckpoint\(map, order, boundary, \{ force: true \}\);\s*throw error/);
 });
