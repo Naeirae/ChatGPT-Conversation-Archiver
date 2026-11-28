@@ -3770,10 +3770,9 @@
   }
 
   function sharedConversationStartVisible() {
-    if (!/^\/share\/(?:e\/)?/i.test(location.pathname)) return false;
-    const intro = String(document.body?.innerText || '').slice(0, 2500);
-    return /Это копия общего чата ChatGPT\./i.test(intro) &&
-      /Пожаловаться на разговор/i.test(intro);
+    // Shared-chat banners remain on the page regardless of scroll position.
+    // They are not evidence that the first message is present.
+    return false;
   }
 
   function explicitConversationStartVisible() {
@@ -3853,7 +3852,8 @@
     existingCount = 0,
     {
       fullCapture = false,
-      timeoutMs = 2 * 60 * 60 * 1000
+      timeoutMs = 2 * 60 * 60 * 1000,
+      requiredTopId = ''
     } = {}
   ) {
     let confirmedIdle = 0;
@@ -3887,7 +3887,10 @@
         firstVisibleKey = '';
       }
 
-      if (sharedConversationStartVisible() || explicitConversationStartVisible()) {
+      if ((requiredTopId
+        ? orderedTurns().some(turn => turnStableKey(turn) === requiredTopId &&
+            turnIntersectsCaptureViewport(turn))
+        : explicitConversationStartVisible())) {
         await progress('Этап 1/3: начало переписки найдено.', existingCount, {
           phase: 'walk',
           force: true,
@@ -4002,6 +4005,12 @@
       // Do not use physicalScrollStartVisible() here. That heuristic was added
       // in 0.3.98 and was later explicitly reverted as a traversal regression.
       if (confirmedIdle >= 5 && !visibleRetryButton()) {
+        if (requiredTopId) {
+          throw new Error(
+            'Сверка не дошла до первой реплики локального архива. ' +
+            'Прокрутка остановилась на промежуточном окне; сохранённый архив не изменён.'
+          );
+        }
         if (!observedUpwardTravel) {
           throw new Error(
             'Вкладка не прокручивалась вверх и первая реплика не подтверждена. ' +
@@ -5746,11 +5755,21 @@
       : [];
     const existingArchiveId = String(options.existingArchiveId || '');
     const reconcileArchivePositions = new Map();
+    let reconcileFirstSavedId = '';
+    let reconcileSavedCount = 0;
     const reconciledGapWitnesses = new Set();
     if (mode === 'reconcile' && existingArchiveId) {
       const value = (await chrome.storage.local.get('archive:' + existingArchiveId))[
         'archive:' + existingArchiveId
       ];
+      reconcileSavedCount = Number(value?.messages?.length || 0);
+      reconcileFirstSavedId = messageStrongId(value?.messages?.[0]);
+      if (!reconcileFirstSavedId) {
+        throw new Error(
+          'У первой реплики сохранённого архива нет устойчивого ID. ' +
+          'Сверку нельзя подтвердить безопасно.'
+        );
+      }
       (value?.messages || []).forEach((message, index) => {
         const id = messageStrongId(message);
         if (id) reconcileArchivePositions.set(id, index);
@@ -5941,7 +5960,8 @@
           order.length = 0;
           verifiedFullStart = await reachTopWithoutCapture(0, {
             fullCapture: true,
-            timeoutMs: 20 * 60 * 1000
+            timeoutMs: 20 * 60 * 1000,
+            requiredTopId: mode === 'reconcile' ? reconcileFirstSavedId : ''
           });
         } else if (mode === 'fragment') {
           if (options.seekMarkedStart) {
@@ -6218,6 +6238,14 @@
         };
       }
 
+      if (mode === 'reconcile' && reconcileSavedCount > 1 &&
+          order.length < reconcileSavedCount) {
+        throw new Error(
+          'Сверка получила ' + order.length + ' сообщений против ' +
+          reconcileSavedCount + ' в локальном архиве. ' +
+          'Не принимаю короткое виртуализированное окно за полный снимок.'
+        );
+      }
       if (mode === 'full' &&
           (!verifiedSnapshotEnd?.verified || !verifiedFullStart?.verified ||
            !walkResult?.boundaryReached)) {
