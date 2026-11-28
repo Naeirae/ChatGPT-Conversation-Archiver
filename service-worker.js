@@ -2031,8 +2031,15 @@ async function probeChatDom(tabId) {
           '[data-chatgpt-search-unit-key$=":assistant"]',
           '[data-turn-key]'
         ].join(',');
-        const bodyText = String(document.body?.innerText || '');
-        const loadError = /Не удалось загрузить этот разговор ChatGPT|Failed to load this conversation/i.test(bodyText);
+        // A full body.innerText read forces layout across every mounted turn
+        // during startup and can hold long shared conversations for seconds.
+        // Inspect small error regions without forcing global layout.
+        const errorRegions = [
+          ...document.querySelectorAll('[role="alert"], [data-testid*="error"], main h1')
+        ].slice(0, 24);
+        const errorText = errorRegions.map(el => String(el.textContent || '').slice(0, 1200))
+          .join(' ').slice(0, 10000);
+        const loadError = /Не удалось загрузить этот разговор ChatGPT|Failed to load this conversation/i.test(errorText);
         const retryPattern = /^(?:Попробовать снова|Повторить|Try again|Retry)$/i;
         const errorPattern = /(?:something went wrong|there was an error|network error|failed to load|не удалось загрузить|произошла ошибка|ошибка сети|возникла ошибка)/i;
         const viewportWidth = Math.max(1, innerWidth || document.documentElement.clientWidth || 1);
