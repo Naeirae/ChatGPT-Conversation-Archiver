@@ -5932,9 +5932,13 @@
           throw new Error('Для быстрого обратного добора нужен сохранённый черновик.');
         }
         const firstId = messageStrongId(stored.messages[0]);
-        if (!firstId) {
-          throw new Error('Первая реплика черновика не имеет устойчивого ID для обратного добора.');
-        }
+        const startProof = stored.captureStartProof || {};
+        // Old/failed scans may begin in the middle of a virtualized chat.
+        // Their first saved turn is not proof of the conversation's real top.
+        const trustworthyFirst = Boolean(firstId && startProof.startVerified &&
+          (startProof.startSource === 'user-marked-start' ||
+            (startProof.startSource === 'upward-traversal-and-stability' &&
+              startProof.startTravelObserved)));
         const checkpoint = stored.captureBoundary || fixedCaptureBoundary;
         const existingTurns = await waitForTurns(15000);
         if (!existingTurns.length) {
@@ -6017,7 +6021,7 @@
           state.verificationPassActive = true;
           await reachTop(map, order, settings, windows, null, null, {
             granularCapture: true,
-            requiredTopId: firstId,
+            requiredTopId: trustworthyFirst ? firstId : '',
             fastReconcile: true,
             reverseRecovery: true,
             archivedPositions,
