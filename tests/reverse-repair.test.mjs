@@ -95,7 +95,8 @@ test('failure exposes reverse repair action and uses original draft', () => {
   assert.match(worker,/async function reverseRepairFailedCapture\(/);
   assert.match(worker,/ARCHIVER_REVERSE_REPAIR_COMPLETE/);
   assert.match(content,/if \(mode === 'reverse-repair'\)/);
-  assert.match(content,/requiredTopId: firstId/);
+  assert.match(content,/requiredTopId: trustworthyFirst \? firstId : ''/);
+  assert.match(content,/startProof\.startTravelObserved/);
   assert.match(content,/\['draft:' \+ existingDraftId\]: next/);
   assert.match(content,/reverseUnplacedMessages: unplaced/);
 });
