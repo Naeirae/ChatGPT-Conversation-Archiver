@@ -3137,6 +3137,115 @@ async function finishJobWithError(jobId, sourceTabId, message, draftId = '', dra
   return { job: next, autoRecoveryEligible };
 }
 
+async function reverseRepairFailedCapture() {
+  const failed = await getJob();
+  if (!failed || !['error', 'cancelled'].includes(failed.status)) {
+    throw new Error('Быстрый обратный добор доступен после неудачного сбора.');
+  }
+  const draftId = failed.draftId || failed.recoveryDraftId || '';
+  const draft = draftId ? await getDraft(draftId) : null;
+  if (!draft?.messages?.length) {
+    throw new Error('Не найден сохранённый черновик для обратного добора.');
+  }
+  const top = draft.messages[0];
+  if (!top?.id || !draft.sourceUrl) {
+    throw new Error('У черновика отсутствует начальная реплика или ссылка на разговор.');
+  }
+  let captureTab = failed.captureTabId != null
+    ? await chrome.tabs.get(failed.captureTabId).catch(() => null) : null;
+  if (!captureTab?.id ||
+      conversationKey(captureTab.url || '') !== conversationKey(draft.sourceUrl)) {
+    const opened = await createUnfocusedCaptureWindow(draft.sourceUrl);
+    captureTab = await waitForChatTabComplete(opened.tab.id);
+  }
+  const jobId = makeJobId();
+  await setJob({
+    jobId,
+    tabId: failed.sourceTabId ?? failed.tabId ?? captureTab.id,
+    sourceTabId: failed.sourceTabId ?? failed.tabId ?? captureTab.id,
+    sourceUrl: draft.sourceUrl,
+    status: 'starting',
+    phase: 'boundary',
+    captureMode: 'reverse-repair',
+    captureTarget: 'copy',
+    draftId, recoveryDraftId: draftId,
+    draftCount: draft.messages.length,
+    resumeBaseCount: draft.messages.length,
+    captureBoundary: draft.captureBoundary || failed.captureBoundary || null,
+    captureTabId: captureTab.id,
+    recoveryAvailable: false,
+    autoRecoveryPending: false,
+    count: draft.messages.length,
+    message: 'Обратный добор: готовлю быстрый проход снизу вверх…',
+    startedAt: Date.now(), finishedAt: null
+  }, { replace: true });
+  try {
+    await backgroundFocus.enable(captureTab.id, jobId, draft.sourceUrl);
+    await waitForChatDomReady(captureTab.id, 45000);
+    await ensureChatGptContentScript(captureTab.id, jobId, {
+      mode: 'reverse-repair',
+      existingDraftId: draftId,
+      fixedCaptureBoundary: draft.captureBoundary || failed.captureBoundary || null
+    });
+  } catch (error) {
+    await setJob({
+      status: 'error', recoveryAvailable: true,
+      message: error?.message || String(error), finishedAt: Date.now()
+    });
+    await backgroundFocus.release(captureTab.id, jobId).catch(() => {});
+    throw error;
+  }
+  const next = await appendRunLog({
+    status: 'running', phase: 'finalizing',
+    message: 'Быстрый обратный проход собирает пропущенные сообщения и изображения…'
+  }, {
+    level: 'info', code: 'REVERSE_REPAIR_STARTED',
+    message: 'Восстанавливаю сохранённый черновик снизу вверх без повторного полного сбора.',
+    phase: 'finalizing', count: draft.messages.length
+  });
+  return { ok: true, job: next };
+}
+
+async function handleReverseRepairComplete(message) {
+  const job = await getJob();
+  if (job?.jobId !== message.jobId) return;
+  const draft = await getDraft(message.draftId || job.draftId || '');
+  if (!draft?.messages?.length) {
+    await finishJobWithError(message.jobId, job.sourceTabId ?? job.tabId,
+      'После обратного добора не найден сохранённый черновик.',
+      message.draftId || job.draftId || '', 0, 'error');
+    return;
+  }
+  const added = Number(message.addedCount || 0);
+  const unresolved = Number(message.unresolvedCount || 0);
+  const finalMessage = 'Обратный добор сохранён в локальном черновике: +' +
+    added + ' сообщений. Изображений готово: ' +
+    Number(draft.imageBinaryReady || 0) + '/' +
+    Number(draft.imageCount || 0) + '.' +
+    (unresolved ? ' Неподтверждённых участков: ' + unresolved +
+      '. Черновик остаётся незавершённым.' : ' Дальнейшая проверка полного архива не отменена.');
+  const next = await appendRunLog({
+    status: 'done', phase: 'done',
+    captureMode: 'reverse-repair',
+    message: finalMessage, draftId: draft.id,
+    draftCount: draft.messages.length,
+    count: draft.messages.length,
+    addedCount: added,
+    reverseUnresolvedCount: unresolved,
+    recoveryAvailable: false,
+    finishedAt: Date.now(),
+    captureTabId: null
+  }, {
+    level: 'info', code: 'REVERSE_REPAIR_COMPLETE',
+    message: finalMessage, phase: 'done',
+    count: draft.messages.length
+  });
+  await recordRunHistory(next);
+  if (job.captureTabId != null) {
+    await backgroundFocus.release(job.captureTabId, job.jobId).catch(() => {});
+  }
+}
+
 async function focusRecoverableCaptureTab() {
   const job = await getJob();
   if (!job?.captureTabId) {
@@ -7163,6 +7272,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return await focusUnfinishedRecoveryTab(message.passId || message.draftId || '');
       case 'ARCHIVER_RESUME_FAILED_CAPTURE':
         return await resumeFailedCaptureFromWorkingTab();
+      case 'ARCHIVER_REVERSE_REPAIR_FAILED':
+        return await reverseRepairFailedCapture();
       case 'ARCHIVER_RESUME_UNFINISHED_PASS':
         return await resumeSavedUnfinishedPass(
           message.passId || message.draftId || '',
@@ -7410,6 +7521,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       case 'ARCHIVER_DRAFT_IMAGES_COMPLETE':
         await handleDraftImagesComplete(message);
+        return { ok: true };
+      case 'ARCHIVER_REVERSE_REPAIR_COMPLETE':
+        await handleReverseRepairComplete(message);
         return { ok: true };
       case 'ARCHIVER_CONSOLIDATE_SAVED_ARCHIVES': {
         const job = await getJob();
