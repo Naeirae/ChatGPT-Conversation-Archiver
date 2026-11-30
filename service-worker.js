@@ -3139,8 +3139,9 @@ async function finishJobWithError(jobId, sourceTabId, message, draftId = '', dra
 
 async function reverseRepairFailedCapture() {
   const failed = await getJob();
-  if (!failed || !['error', 'cancelled'].includes(failed.status)) {
-    throw new Error('Быстрый обратный добор доступен после неудачного сбора.');
+  if (!failed || !(['error', 'cancelled'].includes(failed.status) ||
+      (failed.status === 'done' && failed.captureMode === 'reverse-repair'))) {
+    throw new Error('Быстрый обратный добор доступен после неудачного или неполного обратного прохода.');
   }
   const draftId = failed.draftId || failed.recoveryDraftId || '';
   const draft = draftId ? await getDraft(draftId) : null;
