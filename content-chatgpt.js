@@ -6245,7 +6245,7 @@
         ? await walkDownFullLegacy(map, order, settings, boundary, {
             // Images are hydrated after both text passes; avoid blocking
             // every wheel step on slow/403 image requests.
-            hydrateVisibleImages: false,
+            hydrateVisibleImages: mode === 'full',
             fastReconcile: mode === 'reconcile',
             fastFullCapture: mode === 'full',
             archivedPositions: reconcileArchivePositions,
