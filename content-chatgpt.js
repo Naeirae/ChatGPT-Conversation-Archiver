@@ -1600,14 +1600,17 @@
     if (!(img instanceof HTMLImageElement)) return '';
     // In a marked text-first pass do not inspect the image's rendered
     // resource state. The DOM attributes carry the source reference.
+    const lazySource = [
+      'data-archiver-src', 'data-original-src', 'data-image-url',
+      'data-full-src', 'data-original', 'data-src'
+    ].map(name => img.getAttribute(name)).find(Boolean) || '';
     const direct = state.fragmentTextFirst
-      ? (img.getAttribute('data-archiver-src') || img.getAttribute('src') ||
-        img.getAttribute('data-src') || img.getAttribute('data-original') || '')
-      : (img.currentSrc || img.getAttribute('src') ||
-        img.getAttribute('data-src') || img.getAttribute('data-original') || '');
+      ? (lazySource || img.getAttribute('src') || '')
+      : (img.currentSrc || img.getAttribute('src') || lazySource || '');
     if (direct) return absUrl(direct);
 
-    const srcset = String(img.getAttribute('srcset') || '').trim();
+    const srcset = String(img.getAttribute('srcset') ||
+      img.closest('picture')?.querySelector('source[srcset]')?.getAttribute('srcset') || '').trim();
     if (srcset) {
       const first = srcset.split(',')[0]?.trim().split(/\s+/)[0] || '';
       if (first) return absUrl(first);
