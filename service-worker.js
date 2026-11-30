@@ -3081,7 +3081,7 @@ async function finishJobWithError(jobId, sourceTabId, message, draftId = '', dra
   const maxAttempts = Number(job.autoRecoveryMaxAttempts || AUTO_RECOVERY_MAX_ATTEMPTS);
   const autoRecoveryEligible = Boolean(
     status === 'error' &&
-    job.captureMode !== 'fragment' &&
+    !['fragment', 'reverse-repair'].includes(job.captureMode) &&
     recoveryAvailable &&
     attempts < maxAttempts
   );
