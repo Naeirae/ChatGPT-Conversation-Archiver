@@ -6010,6 +6010,9 @@
           await chrome.storage.local.set({ ['draft:' + existingDraftId]: next });
           return { next, addedCount: merged.addedCount, unplacedCount: unplaced.length };
         };
+        state.pauseSnapshotWriter = async () => {
+          await saveRecovered('Обратный добор приостановлен; результаты сохранены.');
+        };
         try {
           state.verificationPassActive = true;
           await reachTop(map, order, settings, windows, null, null, {
@@ -6021,6 +6024,9 @@
             inspectedGaps: scanGaps,
             onWindow: async (ids, step) => {
               inspectedWindows++;
+              if (inspectedWindows % 30 === 0) {
+                await saveRecovered('Промежуточная контрольная точка обратного добора.');
+              }
               // Visible ChatGPT pixels can still be recovered here even when
               // the signed CDN URL has expired by finalization.
               const visible = ids.map(id => map.get(id)).filter(message =>
