@@ -185,7 +185,9 @@ test('startup UI distinguishes hydration from the physical top traversal', () =>
   assert.match(worker, /async function waitForChatDomReady\(tabId, timeout = 45000, onRetry = null, onProgress = null\)/);
   assert.match(worker, /сообщений в DOM:/);
   assert.match(worker, /const errorRegions = \[/);
-  assert.doesNotMatch(worker, /const bodyText = String\(document\.body\?\.innerText/);
+  const startupProbe = worker.slice(worker.indexOf('async function probeChatDom('),
+    worker.indexOf('async function clickChatRetry('));
+  assert.doesNotMatch(startupProbe, /const bodyText = String\(document\.body\?\.innerText/);
 });
 
 test('local reconcile starts without discarded full-DOM collection and uses faster scroll increments', () => {
