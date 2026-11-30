@@ -3079,8 +3079,16 @@ async function finishJobWithError(jobId, sourceTabId, message, draftId = '', dra
 
   const attempts = Number(job.autoRecoveryAttempts || 0);
   const maxAttempts = Number(job.autoRecoveryMaxAttempts || AUTO_RECOVERY_MAX_ATTEMPTS);
+  const reverseRepairRecommended = Boolean(
+    status === 'error' && draftId &&
+    ['full', 'reconcile'].includes(job.captureMode || '') &&
+    ['walk', 'finalizing'].includes(job.phase || '')
+  );
+  // Replaying the same forward traversal after a suspected missing reply
+  // repeats the failure. Offer bottom-up recovery of the saved draft instead.
   const autoRecoveryEligible = Boolean(
     status === 'error' &&
+    !reverseRepairRecommended &&
     !['fragment', 'reverse-repair'].includes(job.captureMode) &&
     recoveryAvailable &&
     attempts < maxAttempts
@@ -3119,7 +3127,8 @@ async function finishJobWithError(jobId, sourceTabId, message, draftId = '', dra
             (draftId
               ? 'сохранён незавершённый проход на ' + Number(draftCount || 0) + ' сообщений'
               : 'сохранена текущая позиция прохода к началу') +
-            ' и оставлена рабочая вкладка для продолжения.'
+            ' и оставлена рабочая вкладка для продолжения.' +
+            (reverseRepairRecommended ? ' Доступен быстрый добор снизу вверх.' : '')
           )
         : draftId
           ? ('Сбор завершился ошибкой; сохранён незавершённый проход на ' + Number(draftCount || 0) + ' сообщений.')
