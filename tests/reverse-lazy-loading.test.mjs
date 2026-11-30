@@ -249,8 +249,8 @@ test('full capture stops at unresolved gap and continues only after assistant ap
   assert.ok(loaded.elapsed() >= 3000 && loaded.elapsed() < 120000);
 });
 
-test('full capture defers image binaries until after text verification', () => {
-  assert.match(source, /hydrateVisibleImages: false,\s*fastReconcile: mode === 'reconcile'/);
+test('full capture hydrates visible images and retains final missing-binary retry', () => {
+  assert.match(source, /hydrateVisibleImages: mode === 'full',\s*fastReconcile: mode === 'reconcile'/);
   assert.match(source, /fastFullCapture: mode === 'full'/);
   assert.match(source, /const binaryTargetMessages = \(mode === 'full' \|\| mode === 'fragment'\)/);
   assert.match(source, /await hydrateMessageImages\(binaryTargetMessages/);
