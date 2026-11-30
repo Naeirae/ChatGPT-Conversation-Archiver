@@ -5857,7 +5857,7 @@
     state.boundarySearchActive = false;
     lastProgressAt = 0;
 
-    const mode = ['continue', 'sync', 'compare', 'reconcile', 'images', 'images-draft', 'resume-draft', 'retry-walk', 'fragment'].includes(options.mode) ? options.mode : 'full';
+    const mode = ['continue', 'sync', 'compare', 'reconcile', 'images', 'images-draft', 'resume-draft', 'retry-walk', 'reverse-repair', 'fragment'].includes(options.mode) ? options.mode : 'full';
     const resumeAnchorId = String(options.resumeAnchorId || '');
     const resumeAnchorSignature = String(options.resumeAnchorSignature || '');
     const resumeTailSignatures = Array.isArray(options.resumeTailSignatures)
@@ -5912,6 +5912,129 @@
       const resumedDraft = (mode === 'resume-draft' && existingDraftId)
         ? (await chrome.storage.local.get('draft:' + existingDraftId))['draft:' + existingDraftId]
         : null;
+      if (mode === 'reverse-repair') {
+        const stored = (await chrome.storage.local.get('draft:' + existingDraftId))[
+          'draft:' + existingDraftId
+        ];
+        if (!stored?.messages?.length) {
+          throw new Error('Для быстрого обратного добора нужен сохранённый черновик.');
+        }
+        const firstId = messageStrongId(stored.messages[0]);
+        if (!firstId) {
+          throw new Error('Первая реплика черновика не имеет устойчивого ID для обратного добора.');
+        }
+        const checkpoint = stored.captureBoundary || fixedCaptureBoundary;
+        const windows = [];
+        const scanGaps = new Set();
+        const imageAttempts = new Map();
+        let inspectedWindows = 0;
+        let reverseReachedTop = false;
+        chronologicalStarted = true;
+        await progress(
+          'Обратный добор: проверяю нижнюю границу сохранённого снимка…',
+          stored.messages.length, { phase: 'boundary', force: true }
+        );
+        if (checkpoint?.kind && checkpoint?.key) {
+          if (!boundaryIsVisible(checkpoint)) {
+            await locateBoundaryForUpwardScan(checkpoint);
+          }
+        } else {
+          await reachSnapshotEndWithoutCapture();
+        }
+        await progress('Быстрый проход снизу вверх · уже сохранено ' +
+          stored.messages.length + ' сообщений',
+          stored.messages.length, { phase: 'finalizing', force: true });
+        const saveRecovered = async errorText => {
+          const refs = buildNavigationSequence(windows);
+          const scanned = refs
+            .map(ref => ref.strongId ? map.get(ref.strongId) : null)
+            .filter(Boolean);
+          const merged = mergeReverseRecoveredDraft(stored.messages, scanned);
+          const originalUnplaced = Array.isArray(stored.reverseUnplacedMessages)
+            ? stored.reverseUnplacedMessages : [];
+          const unplaced = [...originalUnplaced, ...merged.unplaced];
+          const allImages = merged.messages.flatMap(message => message.images || []);
+          const next = {
+            ...stored,
+            capturedAt: new Date().toISOString(),
+            messages: merged.messages,
+            chronologicalCount: merged.messages.length,
+            capturePhase: 'finalizing',
+            captureMode: stored.captureMode || 'full',
+            reverseRecoveredCount: Number(stored.reverseRecoveredCount || 0) +
+              Number(merged.addedCount || 0),
+            reverseUnresolvedGaps: [...scanGaps],
+            reverseUnplacedMessages: unplaced,
+            reverseVisitedWindows: inspectedWindows,
+            reverseReachedTop,
+            imageCount: allImages.length,
+            imageBinaryReady: allImages.filter(image =>
+              image.binaryStatus === 'ready' && image.dataUrl).length,
+            imageBinaryFailed: allImages.filter(image =>
+              image.binaryStatus === 'failed').length,
+            complete: false,
+            error: errorText || (scanGaps.size || unplaced.length
+              ? 'Обратный добор не подтвердил все участки.'
+              : stored.error || '')
+          };
+          await chrome.storage.local.set({ ['draft:' + existingDraftId]: next });
+          return { next, addedCount: merged.addedCount, unplacedCount: unplaced.length };
+        };
+        try {
+          state.verificationPassActive = true;
+          await reachTop(map, order, settings, windows, null, null, {
+            granularCapture: true,
+            requiredTopId: firstId,
+            fastReconcile: true,
+            reverseRecovery: true,
+            inspectedGaps: scanGaps,
+            onWindow: async (ids, step) => {
+              inspectedWindows++;
+              // Visible ChatGPT pixels can still be recovered here even when
+              // the signed CDN URL has expired by finalization.
+              const visible = ids.map(id => map.get(id)).filter(message =>
+                message && (message.images || []).some(image =>
+                  image.src && !(image.binaryStatus === 'ready' && image.dataUrl)));
+              if (visible.length) {
+                await hydrateSequentialImages(visible, imageAttempts, {
+                  visibleOnly: true, walkStep: step
+                });
+              }
+            }
+          });
+          reverseReachedTop = true;
+        } catch (error) {
+          const result = await saveRecovered(error?.message || String(error));
+          map.clear();
+          order.length = 0;
+          throw new Error(
+            'Обратный добор сохранён частично: +' + result.addedCount +
+            ' сообщений. ' + (error?.message || String(error))
+          );
+        } finally {
+          state.verificationPassActive = false;
+        }
+        const result = await saveRecovered('');
+        await progress(
+          'Обратный добор сохранён: +' + result.addedCount +
+          ' сообщений, требуют проверки ' +
+          (scanGaps.size + result.unplacedCount) + ' участков',
+          result.next.messages.length,
+          { phase: 'finalizing', force: true,
+            reverseRecoveredCount: result.addedCount,
+            reverseUnresolvedCount: scanGaps.size + result.unplacedCount }
+        );
+        const ack = await chrome.runtime.sendMessage({
+          type: 'ARCHIVER_REVERSE_REPAIR_COMPLETE',
+          jobId, draftId: existingDraftId,
+          count: result.next.messages.length,
+          addedCount: result.addedCount,
+          unresolvedCount: scanGaps.size + result.unplacedCount,
+          imageBinaryReady: result.next.imageBinaryReady
+        });
+        if (!ack?.ok) throw new Error(ack?.error || 'Не подтверждено сохранение обратного добора.');
+        return;
+      }
       if (resumedDraft?.captureStartProof?.startVerified) {
         state.captureStartProof = { ...resumedDraft.captureStartProof };
       }
