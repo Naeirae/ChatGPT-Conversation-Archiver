@@ -1451,9 +1451,10 @@ function render(data) {
     };
   }
   const canReverseRepair = Boolean(job &&
-    ['error', 'cancelled'].includes(job.status) &&
-    (job.draftId || job.recoveryDraftId) &&
-    !job.autoRecoveryPending);
+    (['error', 'cancelled'].includes(job.status) ||
+      (job.status === 'done' && job.captureMode === 'reverse-repair' &&
+        Number(job.reverseUnresolvedCount || 0) > 0)) &&
+    (job.draftId || job.recoveryDraftId));
   reverseRepairButton.hidden = !canReverseRepair;
   reverseRepairButton.style.display = canReverseRepair ? '' : 'none';
   reverseRepairButton.disabled = !canReverseRepair;
