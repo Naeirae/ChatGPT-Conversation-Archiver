@@ -5781,6 +5781,66 @@
     );
   }
 
+  // Insert reverse-only discoveries only when immutable neighboring turns
+  // prove the exact position. No discovery-time append or text deduplication.
+  function mergeReverseRecoveredDraft(savedMessages, reverseMessages) {
+    const saved = Array.isArray(savedMessages) ? savedMessages : [];
+    const reverse = Array.isArray(reverseMessages) ? reverseMessages : [];
+    const positions = new Map();
+    saved.forEach((message, index) => {
+      const id = messageStrongId(message);
+      if (id) positions.set(id, index);
+    });
+    const inserts = new Map();
+    const unplaced = [];
+    const seenNew = new Set();
+    const shared = [];
+    for (let i = 0; i < reverse.length; i++) {
+      const id = messageStrongId(reverse[i]);
+      if (id && positions.has(id)) shared.push({ scan: i, saved: positions.get(id) });
+    }
+    if (shared.some((item, index) =>
+      index > 0 && item.saved <= shared[index - 1].saved)) {
+      return { ok: false, messages: saved, addedCount: 0, unplaced: reverse };
+    }
+    const updated = saved.map(message => {
+      const id = messageStrongId(message);
+      const newer = id ? reverse.find(candidate => messageStrongId(candidate) === id) : null;
+      return newer ? mergeRicherCapture(newer, message) : message;
+    });
+    for (let i = 0; i < reverse.length; i++) {
+      const message = reverse[i];
+      const id = messageStrongId(message);
+      if (!id || positions.has(id) || seenNew.has(id)) continue;
+      seenNew.add(id);
+      const left = [...shared].reverse().find(item => item.scan < i);
+      const right = shared.find(item => item.scan > i);
+      let slot = -1;
+      if (left && right && right.saved === left.saved + 1) {
+        slot = right.saved;
+      } else if (!left && right?.saved === 0) {
+        slot = 0;
+      } else if (!right && left?.saved === saved.length - 1) {
+        slot = saved.length;
+      }
+      if (slot < 0) {
+        unplaced.push(message);
+        continue;
+      }
+      if (!inserts.has(slot)) inserts.set(slot, []);
+      inserts.get(slot).push(message);
+    }
+    const messages = [];
+    for (let i = 0; i <= updated.length; i++) {
+      messages.push(...(inserts.get(i) || []));
+      if (i < updated.length) messages.push(updated[i]);
+    }
+    return {
+      ok: true, messages,
+      addedCount: messages.length - saved.length, unplaced
+    };
+  }
+
   async function captureConversation(jobId, options = {}) {
     if (state.running) return;
     state.running = true;
