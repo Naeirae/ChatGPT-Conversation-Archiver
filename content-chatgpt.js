@@ -5973,7 +5973,16 @@
           const merged = mergeReverseRecoveredDraft(stored.messages, scanned);
           const originalUnplaced = Array.isArray(stored.reverseUnplacedMessages)
             ? stored.reverseUnplacedMessages : [];
-          const unplaced = [...originalUnplaced, ...merged.unplaced];
+          const unplacedById = new Map();
+          for (const candidate of [...originalUnplaced, ...merged.unplaced]) {
+            const id = messageStrongId(candidate);
+            // Repeated recovery passes must not replicate the same evidence.
+            if (id && !unplacedById.has(id)) unplacedById.set(id, candidate);
+          }
+          const placedIds = new Set(merged.messages.map(messageStrongId).filter(Boolean));
+          const unplaced = [...unplacedById.entries()]
+            .filter(([id]) => !placedIds.has(id))
+            .map(([, message]) => message);
           const allImages = merged.messages.flatMap(message => message.images || []);
           const next = {
             ...stored,
