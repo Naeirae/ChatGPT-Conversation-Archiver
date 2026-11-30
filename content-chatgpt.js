@@ -3540,7 +3540,7 @@
   // The caller saves the chronological draft on failure.
   async function waitForReverseWindowLoad(count, {
     fastReconcile = false, fastFullCapture = false,
-    archivedPositions = null, inspectedGaps = null
+    reverseRecovery = false, archivedPositions = null, inspectedGaps = null
   } = {}) {
     const startedAt = Date.now();
     let previous = '';
@@ -3596,6 +3596,19 @@
           rect.bottom > 0 && rect.top < window.innerHeight;
       });
       if (!potentialGap && activeLoad) potentialGap = 'visible-loading-placeholder';
+      if (signature !== previous) {
+        previous = signature;
+        stableAt = Date.now();
+      }
+      // A rescue scan may pass an unresolved gap after recording it, but
+      // cannot certify the archive complete on that basis.
+      if (reverseRecovery && potentialGap &&
+          Date.now() - stableAt >= 6000 && !visibleRetryButton()) {
+        inspectedGaps?.add(potentialGap);
+        await progress('Обратный добор: пропуск остаётся, продолжаю поиск',
+          count, { phase: 'finalizing', reverseUnresolvedGap: potentialGap, force: true });
+        return;
+      }
       // Do not let a timestamp or a "previously inspected" key certify
       // missing content. A gap clears only when new DOM turns resolve it.
       if (potentialGap) {
@@ -3616,11 +3629,7 @@
         await sleep(250);
         continue;
       }
-      if (signature !== previous) {
-        previous = signature;
-        stableAt = Date.now();
-      }
-      const quietMs = fastReconcile ? 450 : fastFullCapture ? 700 : 1800;
+      const quietMs = reverseRecovery ? 450 : fastReconcile ? 450 : fastFullCapture ? 700 : 1800;
       if (ids.length && Date.now() - stableAt >= quietMs &&
           !visibleRetryButton()) return;
       await sleep(250);
@@ -3632,7 +3641,7 @@
     );
   }
 
-  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '', fastReconcile = false, fastFullCapture = false, archivedPositions = null, inspectedGaps = null } = {}) {
+  async function reachTop(map, order, settings, navigationWindows = null, startAnchor = null, checkpointBoundary = null, { granularCapture = false, requiredTopId = '', fastReconcile = false, fastFullCapture = false, reverseRecovery = false, onWindow = null, archivedPositions = null, inspectedGaps = null } = {}) {
     const reverseStartedAt = Date.now();
     let confirmedIdle = 0;
     const stability = scrollRuntime().createStabilityState();
@@ -3657,11 +3666,12 @@
         scrollRuntime().resetStabilityState(stability);
       }
 
-      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
+      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, reverseRecovery, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
-      collect(map, order, settings, checkpointBoundary);
+      const beforeIds = collect(map, order, settings, checkpointBoundary);
       recordNavigationWindow(navigationWindows, settings, checkpointBoundary);
+      if (onWindow) await onWindow(beforeIds, i);
 
       // The reverse pass ends only when it has physically reached the first
       // immutable message of the previously captured snapshot. A stationary
@@ -3710,11 +3720,12 @@
 
       if (sharedConversationStartVisible() && !granularCapture) return;
 
-      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
+      if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, reverseRecovery, archivedPositions, inspectedGaps });
       await expandVisible();
       if (settings.includeReasoning) await expandReasoningVisible();
-      collect(map, order, settings, checkpointBoundary);
+      const afterIds = collect(map, order, settings, checkpointBoundary);
       recordNavigationWindow(navigationWindows, settings, checkpointBoundary);
+      if (onWindow) await onWindow(afterIds, i);
 
       // The reverse pass ends only when it has physically reached the first
       // immutable message of the previously captured snapshot. A stationary
@@ -3747,11 +3758,12 @@
         });
 
         await sleep(700);
-        if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, archivedPositions, inspectedGaps });
+        if (granularCapture) await waitForReverseWindowLoad(map.size, { fastReconcile, fastFullCapture, reverseRecovery, archivedPositions, inspectedGaps });
         await expandVisible();
         if (settings.includeReasoning) await expandReasoningVisible();
-        collect(map, order, settings, checkpointBoundary);
+        const lateIds = collect(map, order, settings, checkpointBoundary);
         recordNavigationWindow(navigationWindows, settings, checkpointBoundary);
+        if (onWindow) await onWindow(lateIds, i);
 
         const afterWait = scrollObservation(map.size);
         if (scrollRuntime().sameWindow(after, afterWait, { requireFirstKey: true })) {
