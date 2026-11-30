@@ -108,3 +108,34 @@ test('full pass captures images while visible; reverse repair retries visible im
   assert.match(content,/data-image-url/);
   assert.match(content,/await hydrateMessageImages\(binaryTargetMessages/);
 });
+
+test('reverse repair is offered instead of repeating the same failed forward scan', () => {
+  assert.match(worker,/const reverseRepairRecommended = Boolean\(/);
+  assert.match(worker,/!reverseRepairRecommended/);
+  assert.match(worker,/Доступен быстрый добор снизу вверх/);
+  assert.match(worker,/result\?\.jobId === message\.jobId && result\.status === 'done'/);
+});
+
+test('live-image hydration stores visible binary and skips already captured image', async () => {
+  const start = content.indexOf('  async function hydrateSequentialImages(');
+  const end = content.indexOf('  async function expandVisible(', start);
+  const hydrate = runInNewContext(content.slice(start,end) +
+    '\n hydrateSequentialImages', {
+    physicallyVisibleImageSources: () => new Set(['https://img.example/a.png']),
+    hydrateMessageImages: async messages => {
+      for (const message of messages) for (const image of message.images) {
+        image.dataUrl = 'data:image/png;base64,AA';
+        image.binaryStatus = 'ready';
+      }
+      return {embedded:1,failed:0,unique:1};
+    }
+  });
+  const image = {src:'https://img.example/a.png',binaryStatus:'pending',dataUrl:''};
+  const message = msg('user1','user',[image]);
+  const attempts = new Map();
+  const first=await hydrate([message],attempts,{visibleOnly:true,walkStep:0});
+  assert.equal(first.embedded,1);
+  assert.equal(message.images[0].binaryStatus,'ready');
+  const second=await hydrate([message],attempts,{visibleOnly:true,walkStep:1});
+  assert.equal(second.unique,0);
+});
