@@ -3205,6 +3205,18 @@ async function reverseRepairFailedCapture() {
     await backgroundFocus.release(captureTab.id, jobId).catch(() => {});
     throw error;
   }
+  const afterLaunch = await getJob();
+  if (afterLaunch?.jobId !== jobId ||
+      !['starting', 'running'].includes(afterLaunch?.status || '')) {
+    // The page may finish or fail before the startup acknowledgement returns.
+    // Never overwrite a terminal result with a stale "running" state.
+    return {
+      ok: afterLaunch?.jobId === jobId && afterLaunch.status === 'done',
+      job: afterLaunch,
+      error: afterLaunch?.status === 'done' ? '' :
+        (afterLaunch?.message || 'Обратный добор остановился во время запуска.')
+    };
+  }
   const next = await appendRunLog({
     status: 'running', phase: 'finalizing',
     message: 'Быстрый обратный проход собирает пропущенные сообщения и изображения…'
