@@ -153,7 +153,7 @@ test('local reconciliation passes archive reference and gap witnesses to both di
   assert.match(source, /const reconcileArchivePositions = new Map\(\)/);
   assert.match(source, /fastReconcile: mode === 'reconcile'/);
   assert.match(source, /archivedPositions: reconcileArchivePositions/);
-  assert.match(source, /inspectedGaps: reconciledGapWitnesses/);
+  assert.match(source, /inspectedGaps: mode === 'full' \? fullLoadingWitnesses : reconciledGapWitnesses/);
 });
 
 test('reconciliation skips long waits on known complete windows', async () => {
