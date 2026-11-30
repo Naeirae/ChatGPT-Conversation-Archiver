@@ -3605,6 +3605,10 @@
       }
       // A rescue scan may pass an unresolved gap after recording it, but
       // cannot certify the archive complete on that basis.
+      if (reverseRecovery && potentialGap && inspectedGaps?.has(potentialGap)) {
+        // Already marked unresolved in this rescue scan; don't wait again.
+        return;
+      }
       if (reverseRecovery && potentialGap &&
           Date.now() - stableAt >= 6000 && !visibleRetryButton()) {
         inspectedGaps?.add(potentialGap);
@@ -5798,9 +5802,14 @@
     const unplaced = [];
     const seenNew = new Set();
     const shared = [];
+    const observedShared = new Set();
     for (let i = 0; i < reverse.length; i++) {
       const id = messageStrongId(reverse[i]);
-      if (id && positions.has(id)) shared.push({ scan: i, saved: positions.get(id) });
+      // Independently mounted windows may carry repeated references.
+      if (id && positions.has(id) && !observedShared.has(id)) {
+        shared.push({ scan: i, saved: positions.get(id) });
+        observedShared.add(id);
+      }
     }
     if (shared.some((item, index) =>
       index > 0 && item.saved <= shared[index - 1].saved)) {
@@ -5927,6 +5936,15 @@
           throw new Error('Первая реплика черновика не имеет устойчивого ID для обратного добора.');
         }
         const checkpoint = stored.captureBoundary || fixedCaptureBoundary;
+        const existingTurns = await waitForTurns(15000);
+        if (!existingTurns.length) {
+          throw new Error('ChatGPT не отрисовал сообщения для обратного добора.');
+        }
+        const archivedPositions = new Map();
+        stored.messages.forEach((message, index) => {
+          const id = messageStrongId(message);
+          if (id) archivedPositions.set(id, index);
+        });
         const windows = [];
         const scanGaps = new Set();
         const imageAttempts = new Map();
@@ -5990,6 +6008,7 @@
             requiredTopId: firstId,
             fastReconcile: true,
             reverseRecovery: true,
+            archivedPositions,
             inspectedGaps: scanGaps,
             onWindow: async (ids, step) => {
               inspectedWindows++;
