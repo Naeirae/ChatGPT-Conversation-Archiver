@@ -7532,9 +7532,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'ARCHIVER_DRAFT_IMAGES_COMPLETE':
         await handleDraftImagesComplete(message);
         return { ok: true };
-      case 'ARCHIVER_REVERSE_REPAIR_COMPLETE':
+      case 'ARCHIVER_REVERSE_REPAIR_COMPLETE': {
         await handleReverseRepairComplete(message);
-        return { ok: true };
+        const result = await getJob();
+        return {
+          ok: result?.jobId === message.jobId && result.status === 'done',
+          error: result?.status === 'done' ? '' :
+            (result?.message || 'Фоновый процесс не подтвердил обратный добор.')
+        };
+      }
       case 'ARCHIVER_CONSOLIDATE_SAVED_ARCHIVES': {
         const job = await getJob();
         if (job && ['starting', 'running', 'paused'].includes(job.status)) {
