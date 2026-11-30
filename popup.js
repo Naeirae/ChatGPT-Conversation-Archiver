@@ -804,7 +804,8 @@ function renderHistory(history = []) {
     images: 'Сверка и добор изображений',
     'images-draft': 'Сверка изображений незавершённой части',
     reconcile: 'Сверка',
-    'retry-walk': 'Повтор прохода вниз'
+    'retry-walk': 'Повтор прохода вниз',
+    'reverse-repair': 'Обратный добор после ошибки'
   };
 
   for (const item of items.slice(0, 10)) {
@@ -1425,6 +1426,37 @@ function render(data) {
   recoveryButton.hidden = !canResumeFailed;
   recoveryButton.style.display = canResumeFailed ? '' : 'none';
   recoveryButton.disabled = !canResumeFailed;
+  let reverseRepairButton = document.getElementById('reverseRepairFailed');
+  if (!reverseRepairButton) {
+    reverseRepairButton = document.createElement('button');
+    reverseRepairButton.id = 'reverseRepairFailed';
+    reverseRepairButton.type = 'button';
+    reverseRepairButton.className = 'primary';
+    reverseRepairButton.textContent = 'Быстрый добор снизу вверх';
+    recoveryButton.after(reverseRepairButton);
+    reverseRepairButton.onclick = async () => {
+      reverseRepairButton.disabled = true;
+      setStatus('Начинаю обратный проход по сохранённому черновику…');
+      try {
+        const result = await chrome.runtime.sendMessage({
+          type: 'ARCHIVER_REVERSE_REPAIR_FAILED'
+        });
+        if (!result?.ok) throw new Error(result?.error || 'Не удалось запустить обратный добор.');
+        render({ ...state, job: result.job });
+        startPolling();
+      } catch (error) {
+        setStatus(error?.message || String(error), true);
+        reverseRepairButton.disabled = false;
+      }
+    };
+  }
+  const canReverseRepair = Boolean(job &&
+    ['error', 'cancelled'].includes(job.status) &&
+    (job.draftId || job.recoveryDraftId) &&
+    !job.autoRecoveryPending);
+  reverseRepairButton.hidden = !canReverseRepair;
+  reverseRepairButton.style.display = canReverseRepair ? '' : 'none';
+  reverseRepairButton.disabled = !canReverseRepair;
   $('captureFragment').disabled = Boolean(running);
   $('markFragment').disabled = Boolean(running);
   $('clearMarkers').disabled = Boolean(running);
