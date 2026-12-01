@@ -6080,15 +6080,21 @@ async function pasteArchiveIntoGoogleDoc(
     // Verify the text stream before adding any images. Image processing is a
     // separate, anchored second pass and can no longer reorder message text.
     const expectedTail = [...orderedMessages].reverse()
-      .map(item => String(item?.text || '').replace(/\\s+/g, ' ').trim())
+      .map(item => normalizeDocSearchText(item?.text || ''))
       .find(text => text.length >= 48);
     let actualText = '';
     if (expectedTail) {
-      await sleep(650);
-      actualText = await copyCurrentGoogleDocTabText(tabId);
-      const actual = String(actualText || '').replace(/\\s+/g, ' ').trim();
       const sample = expectedTail.slice(0, 48);
-      if (!actual.includes(sample)) {
+      let verified = false;
+      for (const delay of [650, 2000, 5000, 10000, 15000]) {
+        await sleep(delay);
+        try {
+          actualText = await copyCurrentGoogleDocTabText(tabId);
+          verified = normalizeDocSearchText(actualText).includes(sample);
+          if (verified) break;
+        } catch (_) { /* Docs may still be committing the large paste. */ }
+      }
+      if (!verified) {
         throw new Error(
           'Google Docs не подтвердил вставку последнего текстового сообщения. ' +
           'Документ оставлен открытым, экспорт не отмечен как сохранённый.'
@@ -6863,16 +6869,6 @@ async function exportTabbedConversation(planText = '', archiveId = '') {
     const renamed = await renameGoogleDoc(browserTab.id, title).catch(() => false);
     const seenTabTokens = await inspectSingleNewGoogleDoc(browserTab.id);
 
-    if (partIndex > 0) {
-      const previous = docs[partIndex - 1];
-      await insertGoogleDocNavigation(
-        browserTab.id,
-        previous.title,
-        previous.url,
-        'start'
-      );
-    }
-
     let completedTabs = 0;
     try {
       for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
@@ -6939,23 +6935,6 @@ async function exportTabbedConversation(planText = '', archiveId = '') {
     totalTabs += verifiedTabCount;
     totalHeadings += part.events.filter(event => event.type === 'heading').length;
 
-    if (partIndex > 0) {
-      const previous = docs[partIndex - 1];
-      const previousTab = await chrome.tabs.get(previous.browserTabId || 0).catch(() => null);
-      let previousTabId = previousTab?.id || null;
-      if (previousTabId == null) {
-        const reopened = await chrome.tabs.create({ url: previous.url, active: true });
-        previousTabId = reopened?.id || null;
-        if (previousTabId != null) {
-          await waitForTabComplete(previousTabId);
-          await sleep(1400);
-        }
-      }
-      if (previousTabId != null) {
-        await insertGoogleDocNavigation(previousTabId, title, finalTab.url, 'end');
-      }
-    }
-
     docs[docs.length - 1].browserTabId = browserTab.id;
   }
 
@@ -6968,8 +6947,24 @@ async function exportTabbedConversation(planText = '', archiveId = '') {
     parts: docs.map(({ browserTabId, ...item }) => item)
   });
 
+  // Cross-document navigation is optional and must never prevent creation
+  // or registration of the remaining document parts.
+  const navigationWarnings = [];
+  for (let i = 1; i < docs.length; i++) {
+    const previous = docs[i - 1];
+    const current = docs[i];
+    for (const [source, target, position] of [[current, previous, 'start'], [previous, current, 'end']]) {
+      try {
+        await chrome.tabs.update(source.browserTabId, { active: true });
+        await insertGoogleDocNavigation(source.browserTabId, target.title, target.url, position);
+      } catch (error) {
+        navigationWarnings.push({ partNumber: source.partNumber, error: error?.message || String(error) });
+      }
+    }
+  }
   return {
     docUrl: finalDoc.url,
+    navigationWarnings,
     docs: docs.map(({ browserTabId, ...item }) => item),
     documentCount: docs.length,
     archive: summarize(conversation),
