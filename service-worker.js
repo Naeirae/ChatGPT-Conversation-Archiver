@@ -6121,13 +6121,22 @@ async function pasteArchiveIntoGoogleDoc(
     // Images are deliberately inserted only AFTER all message text is in
     // chronological order. Each group is positioned by a unique message-text
     // anchor, never by the current end-of-document caret.
-    const imageMessages = orderedMessages.filter(message =>
-      Array.isArray(message?.images) && message.images.length
-    );
+    // Missing binaries are reported before any editor search or mutation.
+    for (const message of orderedMessages) {
+      for (const image of message?.images || []) {
+        if (image?.binaryStatus === 'ready' && image?.dataUrl) continue;
+        imageFailedCount++;
+        failedImages.push({
+          src: image?.src || '',
+          error: image?.binaryError || 'Бинарные данные изображения не подготовлены.'
+        });
+      }
+    }
+    const imageMessages = orderedMessages.filter(message => messageImagesReady(message).length);
     if (imageMessages.length) {
       if (!actualText) actualText = await copyCurrentGoogleDocTabText(tabId);
       for (const message of imageMessages) {
-        const images = message.images || [];
+        const images = messageImagesReady(message);
         let attempted = 0;
         try {
         const anchor = uniqueMessageAnchor(actualText, message);
