@@ -2125,8 +2125,12 @@
         const src = String(image?.src || '');
         if (!src || (visibleSources && !visibleSources.has(src))) continue;
         const previous = attempts.get(src);
-        if (previous?.ready || (image.binaryStatus === 'ready' && image.dataUrl)) {
-          attempts.set(src, { ready: true, count: previous?.count || 1, lastStep: step });
+        if (image.binaryStatus === 'ready' && image.dataUrl) {
+          attempts.set(src, { ready: true, count: previous?.count || 1, lastStep: step, dataUrl: image.dataUrl, mimeType: image.mimeType, byteSize: image.byteSize });
+          continue;
+        }
+        if (previous?.ready && previous.dataUrl) {
+          Object.assign(image, { dataUrl: previous.dataUrl, mimeType: previous.mimeType, byteSize: previous.byteSize, binaryStatus: 'ready', binaryError: '' });
           continue;
         }
         if (previous && (previous.count >= 2 || step - previous.lastStep < 8)) continue;
@@ -2171,9 +2175,12 @@
         (message.images || []).filter(image => String(image?.src || '') === src)
       );
       const previous = attempts.get(src);
-      const ready = refs.some(image => image?.binaryStatus === 'ready' && image.dataUrl);
+      const readyImage = refs.find(image => image?.binaryStatus === 'ready' && image.dataUrl);
       attempts.set(src, {
-        ready,
+        ready: Boolean(readyImage),
+        dataUrl: readyImage?.dataUrl || '',
+        mimeType: readyImage?.mimeType || '',
+        byteSize: readyImage?.byteSize || 0,
         count: (previous?.count || 0) + 1,
         lastStep: step
       });
