@@ -750,6 +750,29 @@ function renderSavedArchives(items = []) {
     actions.appendChild(saveToDoc);
 
     if (docUrl) {
+      const newDoc = document.createElement('button');
+      newDoc.className = 'archive-link-open';
+      newDoc.type = 'button';
+      newDoc.textContent = 'В новый Google Doc';
+      newDoc.disabled = busy;
+      newDoc.onclick = async () => {
+        newDoc.disabled = true;
+        setStatus('Создаю новую копию архива в Google Docs…', false, true);
+        try {
+          const result = await exportToDoc('ARCHIVER_EXPORT_NEW_DOC', { archiveId: item.id });
+          setStatus('Создано документов: ' + Number(result.documentCount || 1) +
+            '. Сообщений: ' + Number(result.addedCount || 0) + '.');
+          await getState();
+        } catch (error) {
+          setStatus(error.message || String(error), true);
+        } finally {
+          newDoc.disabled = false;
+        }
+      };
+      actions.appendChild(newDoc);
+    }
+
+    if (docUrl) {
       const docLink = document.createElement('a');
       docLink.className = 'archive-link-open';
       docLink.href = docUrl;
