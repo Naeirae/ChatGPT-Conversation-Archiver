@@ -1802,6 +1802,9 @@ function startPolling() {
 async function exportToDoc(type, payload = {}) {
   const result = await chrome.runtime.sendMessage({ type, ...payload });
   if (!result?.ok) throw new Error(result?.error || 'Не удалось сохранить в документ Google Docs.');
+  if (result.navigationWarnings?.length) {
+    throw new Error('Документы созданы и сохранены, но не все ссылки между частями подтверждены: ' + result.navigationWarnings.map(item => 'часть ' + item.partNumber + ': ' + item.error).join('; '));
+  }
   return result;
 }
 
