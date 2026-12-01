@@ -4497,7 +4497,23 @@ function messageHtmlForExport(message, {
   preferOriginalImageSrc = false,
   preserveUnreadyImages = false
 } = {}) {
-  let html = String(message?.html || `<p>${escapeHtml(message?.text || '')}</p>`);
+  const paragraphHtml = value => String(value || '').replace(/\r\n?/g, '\n')
+    .split(/\n{2,}/).map(paragraph => '<p>' +
+      escapeHtml(paragraph).replace(/\n/g, '<br>') + '</p>').join('');
+  let html = String(message?.html || paragraphHtml(message?.text));
+  // ChatGPT user messages often rely on Tailwind whitespace-pre-wrap rather
+  // than semantic paragraphs. Google Docs does not import those CSS classes.
+  // Restore literal newlines in those text nodes, retaining inline markup.
+  html = html.replace(/<(div|span|p)\b([^>]*\bclass=["'][^"']*\bwhitespace-pre(?:-wrap|-line)?\b[^"']*["'][^>]*)>([^<]*)<\/\1>/gi,
+    (all, tag, attrs, body) => /[\r\n]/.test(body)
+      ? '<' + tag + attrs + '>' + body.replace(/\r\n?/g, '\n').replace(/\n/g, '<br>') + '</' + tag + '>'
+      : all);
+  // A saved plain user message can have line breaks in text but none in HTML.
+  // Prefer its verified text only when HTML has no rich structure to lose.
+  if (message?.role === 'user' && /\n/.test(message.text || '') &&
+      !/<(?:br|p|li|pre|blockquote|table|img|a|strong|em|b|i|code|h[1-6])\b/i.test(html)) {
+    html = paragraphHtml(message.text);
+  }
 
   // Exact legacy path: before 34f7bcb the rich clipboard received the captured
   // message HTML untouched, including its original absolute image URLs.
