@@ -2164,7 +2164,20 @@
           image.binaryError = '';
           embedded++;
         } catch (_) {
-          // Cross-origin pixels remain pending for the independent binary pass.
+          // Explicit image recovery only: if canvas is tainted, capture the
+          // fully visible loaded image now, before the next physical wheel step.
+          // Await the existing debugger operation serially, never in parallel
+          // with scrolling. Offscreen images stay pending for final hydration.
+          if (!renderedImageNode(image.src)) continue;
+          try {
+            const blob = await captureRenderedImageBlob(image.src);
+            image.dataUrl = await blobToDataUrl(blob);
+            image.mimeType = blob.type || 'image/png';
+            image.byteSize = blob.size || 0;
+            image.binaryStatus = 'ready';
+            image.binaryError = '';
+            embedded++;
+          } catch (_) { /* Retry in a later visible window or final pass. */ }
         }
       }
     }
