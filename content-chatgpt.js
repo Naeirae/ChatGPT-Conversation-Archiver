@@ -1829,6 +1829,21 @@
     const identityContext = turnIdentityContext(turn, knownTurns);
     // Restore real image src only in serialized HTML. No DOM image load is
     // triggered during text-first traversal; the archive keeps exact placement.
+    // The exported fragment must not depend on ChatGPT's whitespace CSS.
+    // Plain user messages can store all paragraph boundaries as text newlines.
+    if (role === 'user' && text.includes('\n') &&
+        !clone.querySelector('br,p,li,pre,blockquote,table,img,a,strong,em,b,i,code,h1,h2,h3,h4,h5,h6')) {
+      const fragment = document.createDocumentFragment();
+      for (const paragraph of text.split(/\n{2,}/)) {
+        const p = document.createElement('p');
+        paragraph.split('\n').forEach((line, index) => {
+          if (index) p.appendChild(document.createElement('br'));
+          p.appendChild(document.createTextNode(line));
+        });
+        fragment.appendChild(p);
+      }
+      clone.replaceChildren(fragment);
+    }
     const serializedHtml = state.fragmentTextFirst
       ? clone.innerHTML.replace(/\sdata-archiver-src="([^"]*)"/g, ' src="$1"')
       : clone.innerHTML;
