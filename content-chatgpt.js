@@ -2137,11 +2137,34 @@
     }
 
     if (!targets.length) return { embedded: 0, failed: 0, unique: 0 };
-    const result = await hydrateMessageImages(targets, {
-      onlyMissing: false,
-      reportProgress: false,
-      quickAttempt: true
-    });
+    // During an explicit image scan, use decoded pixels without network or debugger waits.
+    let embedded = 0;
+    for (const message of targets) {
+      for (const image of message.images) {
+        const img = [...document.querySelectorAll('img')].find(node =>
+          imageSource(node) === image.src && node.complete && node.naturalWidth && node.naturalHeight);
+        if (!img) continue;
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
+          ctx.drawImage(img, 0, 0);
+          const dataUrl = canvas.toDataURL('image/png');
+          if (!dataUrl.startsWith('data:image/png;base64,')) continue;
+          image.dataUrl = dataUrl;
+          image.mimeType = 'image/png';
+          image.byteSize = Math.floor(dataUrl.split(',')[1].length * 3 / 4);
+          image.binaryStatus = 'ready';
+          image.binaryError = '';
+          embedded++;
+        } catch (_) {
+          // Cross-origin pixels remain pending for the independent binary pass.
+        }
+      }
+    }
+    const result = { embedded, failed: 0, unique: targetSources.size };
 
     for (const src of targetSources) {
       const refs = targets.flatMap(message =>
@@ -5282,7 +5305,7 @@
         await hydrateSequentialImages(
           firstTouchedIds.map(id => map.get(id)).filter(Boolean),
           attemptedImageSources,
-          { visibleOnly: false, walkStep: i }
+          { visibleOnly: true, walkStep: i }
         );
       }
       // Do not start any screenshot/CDP image task while the physical wheel
@@ -5406,7 +5429,7 @@
         await hydrateSequentialImages(
           secondTouchedIds.map(id => map.get(id)).filter(Boolean),
           attemptedImageSources,
-          { visibleOnly: false, walkStep: i }
+          { visibleOnly: true, walkStep: i }
         );
       }
 
@@ -6481,7 +6504,7 @@
         ? await walkDownFullLegacy(map, order, settings, boundary, {
             // Images are hydrated after both text passes; avoid blocking
             // every wheel step on slow/403 image requests.
-            hydrateVisibleImages: mode === 'full',
+            hydrateVisibleImages: false,
             fastReconcile: mode === 'reconcile',
             fastFullCapture: mode === 'full',
             archivedPositions: reconcileArchivePositions,
@@ -6496,8 +6519,8 @@
             // image bytes only during the independently bounded final stage
             // or an explicit image-recovery run. This is especially important
             // for marked fragments with an image inside a long reply.
-            hydrateImages: !queueFragmentResume && mode !== 'fragment' &&
-              (mode === 'reconcile' || mode === 'images' || mode === 'images-draft'),
+            hydrateImages: !queueFragmentResume &&
+              (mode === 'images' || mode === 'images-draft'),
             hydrateVisibleImages: false,
             attemptedImageSources: sequentialImageSources,
             markedEnd: mode === 'fragment' ? selectedFragment?.end
