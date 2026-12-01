@@ -6763,42 +6763,44 @@ async function selectInsertedGoogleDocNavigationAtEnd(tabId, text) {
 }
 
 async function insertGoogleDocNavigation(tabId, label, url, position = 'end') {
-  const text = String(label || '').trim();
-  if (!text || !isGoogleDocUrl(url)) throw new Error('Некорректная междокументная ссылка.');
   let attached = false;
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     attached = true;
-    await sleep(350);
+    await sleep(220);
     await focusGoogleDocEditor(tabId);
+
     const goToStart = position === 'start';
-    const link = '<p><a href="' + escapeHtml(url) + '">' + escapeHtml(text) + '</a></p>';
-    const html = goToStart ? link + '<p><br></p>' : '<p><br></p>' + link;
-    // Paste the hyperlink as rich HTML in one operation. Do not search the
-    // large document for its title or rely on the Ctrl+K dialog.
-    await writeClipboard(html, goToStart ? text + '\n\n' : '\n\n' + text);
-    await dispatchKey(tabId, goToStart ? 'Home' : 'End',
-      goToStart ? 'Home' : 'End', goToStart ? 36 : 35, 2);
-    await sleep(250);
-    await dispatchKey(tabId, 'v', 'KeyV', 86, 2);
-    await sleep(1200);
-    // Verify the exact pasted label locally rather than trusting a global
-    // search (the document may already contain the same title).
-    const select = goToStart
-      ? async () => {
-          await dispatchKey(tabId, 'Home', 'Home', 36, 2);
-          await dispatchKey(tabId, 'End', 'End', 35, 8);
-          await sleep(180);
-          return normalizeDocSearchText(await copyEditorSelectionText(tabId)) === normalizeDocSearchText(text);
-        }
-      : () => selectInsertedGoogleDocNavigationAtEnd(tabId, text);
-    let selected = false;
-    for (const delay of [350, 1500, 4000]) {
-      await sleep(delay);
-      if (await select()) { selected = true; break; }
+    await dispatchKey(
+      tabId,
+      goToStart ? 'Home' : 'End',
+      goToStart ? 'Home' : 'End',
+      goToStart ? 36 : 35,
+      2
+    );
+    await sleep(140);
+
+    const text = String(label || '').trim();
+    if (!text) throw new Error('Пустая подпись междокументной ссылки.');
+
+    await cdp(tabId, 'Input.insertText', {
+      text: goToStart ? text + '\n\n' : '\n\n' + text
+    });
+    await sleep(goToStart ? 260 : 420);
+
+    const selected = goToStart
+      ? await selectGoogleDocTextAttached(tabId, text)
+      : await selectInsertedGoogleDocNavigationAtEnd(tabId, text);
+    if (!selected) {
+      throw new Error('Не удалось безопасно выделить текст междокументной ссылки: ' + text);
     }
-    if (!selected) throw new Error('Не подтверждена вставка междокументной ссылки: ' + text);
-    await dispatchKey(tabId, 'ArrowRight', 'ArrowRight', 39, 0);
+
+    await dispatchKey(tabId, 'k', 'KeyK', 75, 2);
+    await sleep(goToStart ? 360 : 650);
+    await cdp(tabId, 'Input.insertText', { text: String(url || '') });
+    await sleep(goToStart ? 160 : 260);
+    await dispatchKey(tabId, 'Enter', 'Enter', 13, 0);
+    await sleep(goToStart ? 320 : 650);
     return true;
   } finally {
     if (attached) await chrome.debugger.detach({ tabId }).catch(() => {});
