@@ -6235,29 +6235,12 @@ function occurrenceCount(haystack, needle) {
 
 function uniqueMessageAnchor(docText, message) {
   const normalizedDoc = normalizeDocSearchText(docText);
-  const lines = String(message?.text || '')
-    .split(/\r?\n/)
-    .map(normalizeDocSearchText)
-    .filter(line => line.length >= 24)
-    .sort((a, b) => b.length - a.length);
-
-  const candidates = [];
-  for (const line of lines) {
-    candidates.push(line.slice(0, 120));
-    if (line.length > 120) {
-      const mid = Math.max(0, Math.floor(line.length / 2) - 60);
-      candidates.push(line.slice(mid, mid + 120));
-    }
-  }
-  const full = normalizeDocSearchText(message?.text || '');
-  if (full.length >= 24) candidates.push(full.slice(0, 120));
-
-  for (const candidate of candidates) {
-    const query = candidate.trim();
-    if (query.length < 24) continue;
-    if (occurrenceCount(normalizedDoc, query) === 1) return query;
-  }
-  return '';
+  // Only the actual end of the message is a valid after-message image anchor.
+  // Never use an arbitrary prefix or a substring from the middle of a sentence.
+  const text = normalizeDocSearchText(message?.text || '');
+  if (text.length < 24) return '';
+  const tail = text.slice(-120).trim();
+  return tail.length >= 24 && occurrenceCount(normalizedDoc, tail) === 1 ? tail : '';
 }
 
 async function copyEditorSelectionText(tabId) {
@@ -6272,7 +6255,25 @@ async function copyEditorSelectionText(tabId) {
 async function locateGoogleDocAnchor(tabId, query) {
   await focusGoogleDocEditor(tabId);
   await dispatchKey(tabId, 'f', 'KeyF', 70, 2);
-  await sleep(120);
+  // Never send a search query to an unverified editor focus.
+  let searchFocused = false;
+  for (let i = 0; i < 20; i++) {
+    const probe = await cdp(tabId, 'Runtime.evaluate', {
+      expression: `(() => {
+        const el = document.activeElement;
+        if (!el || !['INPUT', 'TEXTAREA'].includes(el.tagName)) return false;
+        return Boolean(el.closest('.docs-findbar, .docs-findbar-container') ||
+          /docs-findbar|find-input/i.test(String(el.id || '') + ' ' + String(el.className || '')));
+      })()`,
+      returnByValue: true
+    });
+    if (probe?.result?.value === true) { searchFocused = true; break; }
+    await sleep(100);
+  }
+  if (!searchFocused) {
+    await dispatchKey(tabId, 'Escape', 'Escape', 27, 0).catch(() => {});
+    return false;
+  }
   await cdp(tabId, 'Input.insertText', { text: query });
   await sleep(320);
   await dispatchKey(tabId, 'Enter', 'Enter', 13, 0).catch(() => {});
@@ -6282,7 +6283,7 @@ async function locateGoogleDocAnchor(tabId, query) {
 
   const selected = normalizeDocSearchText(await copyEditorSelectionText(tabId));
   const expected = normalizeDocSearchText(query);
-  if (!selected || !selected.includes(expected)) return false;
+  if (!selected || selected !== expected) return false;
 
   // Collapse the proven editor selection to its end; only after this
   // verification may an image be pasted.
