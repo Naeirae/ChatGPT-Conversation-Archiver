@@ -6112,6 +6112,8 @@ async function pasteArchiveIntoGoogleDoc(
       if (!actualText) actualText = await copyCurrentGoogleDocTabText(tabId);
       for (const message of imageMessages) {
         const images = message.images || [];
+        let attempted = 0;
+        try {
         const anchor = uniqueMessageAnchor(actualText, message);
         if (!anchor) {
           for (const image of images) {
@@ -6143,6 +6145,7 @@ async function pasteArchiveIntoGoogleDoc(
               src: image?.src || '',
               error: image?.binaryError || 'Бинарные данные изображения не подготовлены.'
             });
+            attempted++;
             continue;
           }
           const copied = await copyImageClipboardInGoogleDocs(tabId, image);
@@ -6152,6 +6155,7 @@ async function pasteArchiveIntoGoogleDoc(
               src: image.src || '',
               error: copied?.error || 'clipboard failed'
             });
+            attempted++;
             continue;
           }
 
@@ -6161,6 +6165,13 @@ async function pasteArchiveIntoGoogleDoc(
           await sleep(180);
           imageInsertedCount++;
           imageInlinePasteCount++;
+          attempted++;
+        }
+        } catch (error) {
+          for (const image of images.slice(attempted)) {
+            imageFailedCount++;
+            failedImages.push({ src: image?.src || '', error: error?.message || String(error) });
+          }
         }
       }
     }
