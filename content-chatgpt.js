@@ -22,7 +22,7 @@
   ].join(',');
   const TURN_WRAPPER_SELECTOR = '[data-turn-key]';
   const TURN_SELECTOR = TURN_SHELL_SELECTOR + ',' + ROLE_SELECTOR;
-  const EXPAND_RE = /^(show more|read more|expand|показать больше|показать полностью|читать полностью|развернуть|ещ[её]|more)$/i;
+  const EXPAND_RE = /^(show more|read more|expand|показать больше|показать ещ[её]|показать полностью|читать полностью|развернуть|ещ[её]|more)$/i;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const state = {
     running: false,
