@@ -1587,11 +1587,17 @@
     const roleNode = turn.matches(ROLE_SELECTOR) ? turn : turn.querySelector(ROLE_SELECTOR);
     if (role === 'user' && roleNode) return roleNode;
     if (role === 'assistant' && roleNode) {
-      return roleNode.querySelector('.markdown') ||
-        roleNode.querySelector('[class*="markdown"]') ||
-        roleNode.querySelector('[class*="prose"]') ||
-        roleNode.querySelector('[id^="textdoc-message-"] .ProseMirror') ||
-        roleNode;
+      // Modern replies may contain multiple sibling rich-text blocks.
+      // Preserve their common container instead of silently taking the first.
+      const selector = '.markdown, [class*="markdown"], [class*="prose"], [id^="textdoc-message-"] .ProseMirror';
+      const candidates = [...roleNode.querySelectorAll(selector)];
+      const blocks = candidates.filter(node => !candidates.some(other => other !== node && other.contains(node)));
+      if (blocks.length > 1) {
+        let common = blocks[0].parentElement;
+        while (common && common !== roleNode && !blocks.every(node => common.contains(node))) common = common.parentElement;
+        return common || roleNode;
+      }
+      return blocks[0] || roleNode;
     }
     return turn.querySelector('.markdown, [class*="markdown"], [class*="prose"], [id^="textdoc-message-"] .ProseMirror') || turn;
   }
